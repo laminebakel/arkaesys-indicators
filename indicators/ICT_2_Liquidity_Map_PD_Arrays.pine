@@ -1,0 +1,1143 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════
+// ARKAESYS Concepts — Indicator 2 of 6
+// ICT Liquidity Map & PD Array Engine
+// Spec: ICT_Indicator_Suite_Build_Spec.txt v1.2 — Section C
+// Dealing range · ERL/IRL · P3 levels · ORG/NDOG/NWOG · OB→FVG→Breaker
+// validation chain · sweep-vs-break classifier
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("ICT Liquidity Map & PD Array Engine — ARKAESYS Concepts",
+     overlay = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+NY = "America/New_York"
+
+// ── Settings ────────────────────────────────────────────────────────────────
+inRangeTF   = input.string("1H", "Range timeframe", options = ["1H", "Chart"], group = "Dealing range")
+inPivL      = input.int(10, "Pivot left bars",  group = "Dealing range")
+inPivR      = input.int(10, "Pivot right bars", group = "Dealing range")
+inRngRefresh= input.bool(true, "Refresh on confirmed pivot only", group = "Dealing range")
+inShowPD     = input.bool(true, "Show Premium/Discount shading", group = "Dealing range")
+inShowDir    = input.bool(true, "Show ERL↔IRL direction facts",   group = "Dealing range")
+
+inExtBars   = input.int(12, "Line length past the last candle (bars)", minval = 2, maxval = 100, group = "Level lines")
+
+inPrim      = input.bool(true, "Show primary levels (PDH/PDL, ASIA, LON, WEEKLY)", group = "Primary levels — solid")
+inShowMID   = input.bool(true, "Show MID (18:00–06:00 NY)",  group = "Primary levels — solid")
+inShowNYAM  = input.bool(true, "Show NYAM H/L",              group = "Primary levels — solid")
+inShowNYPM  = input.bool(true, "Show NYPM H/L",              group = "Primary levels — solid")
+inSideFacts = input.bool(true, "Show side facts (below/above MID)", group = "Primary levels — solid")
+
+inM15       = input.bool(true, "Show M15 liquidity (secondary)", group = "Secondary levels — dashed")
+inM5EQ      = input.bool(true, "Show M5 EQH/EQL (secondary)",    group = "Secondary levels — dashed")
+inEqTol     = input.float(0.03, "EQ tolerance (%)", step = 0.01, group = "Secondary levels — dashed")
+inEqLook    = input.int(20, "EQ lookback", group = "Secondary levels — dashed")
+
+inORG       = input.bool(true, "Show ORG",  group = "Gaps")
+inNDOG      = input.bool(true, "Show NDOG", group = "Gaps")
+inNWOG      = input.bool(true, "Show NWOG", group = "Gaps")
+inGapCE     = input.bool(true, "Show 50% CE on gaps", group = "Gaps")
+inFadeGap   = input.bool(true, "Fade filled gaps",    group = "Gaps")
+inRTHClose  = input.string("16:15", "RTH close time", group = "Gaps")
+
+inStrict    = input.bool(true, "Strict filter (off = show all gaps and blocks)", group = "PD arrays", tooltip = "On: order blocks only in discount/premium and with strong displacement, FVGs only after an order block, size limits applied. Off: every FVG and every order block is drawn. Extra ones are fainter and never trigger alerts.")
+inOB        = input.bool(true, "Show Order Blocks",  group = "PD arrays")
+inFVG       = input.bool(true, "Show FVG",           group = "PD arrays")
+inIFVG      = input.bool(true, "Show IFVG",          group = "PD arrays")
+inBRK       = input.bool(true, "Show Breakers",      group = "PD arrays")
+inOBLook    = input.int(60,   "OB lookback",              group = "PD arrays")
+inObCtx     = input.int(12,   "OB context lookback (FVG gate)", group = "PD arrays")
+inObMaxSz   = input.float(40, "OB max size (% of DR height)", step = 1, group = "PD arrays")
+inDispBars  = input.int(3,    "Displacement min bars",     group = "PD arrays")
+inMinFvg    = input.float(0.02, "Min FVG size (%)", step = 0.01, group = "PD arrays")
+inMaxFvg    = input.float(30, "Max FVG size (% of DR height)", step = 1, group = "PD arrays")
+inFvgBody   = input.bool(false, "FVG use body wick mode", group = "PD arrays")
+inBrkDist   = input.int(5,    "Breaker–FVG max distance (bars)", group = "PD arrays")
+inFvgExt    = input.string("5 bars", "FVG extend",  options = ["5 bars", "Far right"], group = "PD arrays")
+inIfvgExt   = input.string("5 bars", "IFVG extend", options = ["5 bars", "Far right"], group = "PD arrays")
+inObExt     = input.string("5 bars", "OB extend",   options = ["5 bars", "Far right"], group = "PD arrays")
+inBrkExt    = input.string("5 bars", "Breaker extend", options = ["5 bars", "Far right"], group = "PD arrays")
+inCELabel   = input.bool(false, "Show CE label (all four types)", group = "PD arrays")
+inTouch     = input.bool(true,  "FVG/IFVG touch markers", group = "PD arrays")
+inFadeFvg   = input.bool(true,  "Fade filled FVG", group = "PD arrays")
+inRejected  = input.bool(false, "Show rejected (faint + reason)", group = "PD arrays")
+
+cFvgBull = input.color(color.new(#26A69A, 0), "FVG bullish",  group = "Colors — PD arrays")
+cFvgBear = input.color(color.new(#EF5350, 0), "FVG bearish",  group = "Colors — PD arrays")
+cIfgBull = input.color(color.new(#26A69A, 0), "IFVG bullish", group = "Colors — PD arrays")
+cIfgBear = input.color(color.new(#EF5350, 0), "IFVG bearish", group = "Colors — PD arrays")
+cObBull  = input.color(color.new(#26A69A, 0), "OB bullish",   group = "Colors — PD arrays")
+cObBear  = input.color(color.new(#EF5350, 0), "OB bearish",   group = "Colors — PD arrays")
+cBrkBull = input.color(color.new(#26A69A, 0), "Breaker bullish",  group = "Colors — PD arrays")
+cBrkBear = input.color(color.new(#EF5350, 0), "Breaker bearish",  group = "Colors — PD arrays")
+
+cPDH  = input.color(color.new(color.white, 0),  "PDH/PDL", group = "Colors — levels")
+cAsia = input.color(color.new(#26A69A, 0),      "ASIA",    group = "Colors — levels")
+cLon  = input.color(color.new(#F0B90B, 0),      "LON",     group = "Colors — levels")
+cNyam = input.color(color.new(#EC4899, 0),      "NYAM",    group = "Colors — levels")
+cNypm = input.color(color.new(#A855F7, 0),      "NYPM",    group = "Colors — levels")
+cWkly = input.color(color.new(#60A5FA, 0),      "WEEKLY",  group = "Colors — levels")
+cMid  = input.color(color.new(#F59E0B, 0),      "MID",     group = "Colors — levels")
+cM15  = input.color(color.new(#2DD4BF, 0),      "M15",     group = "Colors — levels")
+cM5eq = input.color(color.new(#F472B6, 0),      "M5-EQ",   group = "Colors — levels")
+
+inClass    = input.bool(true, "Sweep/break classifier", group = "Classifier")
+inClassScp = input.string("primary+sec", "Classifier scope", options = ["primary+sec", "primary only"], group = "Classifier")
+inBox      = input.bool(true, "Show info box",  group = "Panel")
+inWm       = input.bool(true, "Show watermark", group = "Panel")
+a1 = input.bool(true,  "Alert ① Primary level swept (SWEEP/BREAK tag)", group = "Alerts")
+a2 = input.bool(true,  "Alert ② New validated FVG on chart TF",         group = "Alerts")
+a3 = input.bool(true,  "Alert ③ IFVG polarity flip",                   group = "Alerts")
+a4 = input.bool(true,  "Alert ④ Validated Breaker (OB+FVG+CISD)",       group = "Alerts")
+a5 = input.bool(false, "Alert ⑤ Price touches MID",                    group = "Alerts")
+
+// ── NY time ─────────────────────────────────────────────────────────────────
+nyH = hour(time, NY)
+nyM = minute(time, NY)
+nyDow = dayofweek(time, NY)
+mins = nyH * 60 + nyM
+m18 = (mins - 1080 + 1440) % 1440
+sessIdx = int(math.floor(m18 / 360.0))
+tfSec = timeframe.in_seconds(timeframe.period)
+tfMin = tfSec / 60.0
+dayStamp = str.format("{0}-{1}-{2}", year(time, NY), month(time, NY), dayofmonth(time, NY))
+var string prevDay = ""
+newDay = dayStamp != prevDay
+newSess = na(sessIdx[1]) ? true : sessIdx != sessIdx[1]
+crossed(tgt) => not na(mins[1]) and mins >= tgt and nz(mins[1], -1) < tgt
+pad2(n) => n < 10 ? "0" + str.tostring(n) : str.tostring(n)
+nyStamp() => str.tostring(year(time, NY)) + "-" + pad2(month(time, NY)) + "-" + pad2(dayofmonth(time, NY)) + " " + pad2(nyH) + ":" + pad2(nyM)
+
+// ══ Dealing range (pivots) ══════════════════════════════════════════════════
+[ph1h, pl1h] = request.security(syminfo.tickerid, "60", [ta.pivothigh(high, inPivL, inPivR), ta.pivotlow(low, inPivL, inPivR)], lookahead = barmerge.lookahead_off)
+phc = ta.pivothigh(high, inPivL, inPivR)
+plc = ta.pivotlow(low, inPivL, inPivR)
+ph = inRangeTF == "1H" ? ph1h : phc
+pl = inRangeTF == "1H" ? pl1h : plc
+
+// pivot offset in CHART bars (a 1H pivot is inPivR hours back, not inPivR chart bars)
+pivOff = inRangeTF == "1H" ? int(math.round(inPivR * 60.0 / tfMin)) : inPivR
+var float rngH = na
+var float rngL = na
+var int rngHBar = na
+var int rngLBar = na
+var box rngPrem = na
+var box rngDisc = na
+var line rngEq = na
+
+f_drawRange(box prem, box disc, line eqL) =>
+    box np = prem
+    box nd = disc
+    line ne = eqL
+    if not na(rngH) and not na(rngL) and rngH > rngL
+        if not na(prem)
+            box.delete(prem)
+            box.delete(disc)
+            line.delete(eqL)
+        eq = (rngH + rngL) / 2.0
+        lb = math.min(nz(rngHBar, bar_index), nz(rngLBar, bar_index))
+        np := box.new(left = lb, top = rngH, right = bar_index + inExtBars, bottom = eq,
+             border_color = color.new(color.red, 85), bgcolor = inShowPD ? color.new(color.red, 92) : na)
+        nd := box.new(left = lb, top = eq, right = bar_index + inExtBars, bottom = rngL,
+             border_color = color.new(color.green, 85), bgcolor = inShowPD ? color.new(color.green, 92) : na)
+        ne := line.new(lb, eq, bar_index + inExtBars, eq, xloc = xloc.bar_index,
+             color = color.new(#F0B90B, 20), width = 1, style = line.style_dashed)
+    [np, nd, ne]
+
+if not na(ph) and ph != rngH
+    rngH := ph
+    rngHBar := math.max(bar_index - pivOff, 0)
+    if inRngRefresh and not na(rngL)
+        [dP, dD, dE] = f_drawRange(rngPrem, rngDisc, rngEq)
+        rngPrem := dP
+        rngDisc := dD
+        rngEq := dE
+if not na(pl) and pl != rngL
+    rngL := pl
+    rngLBar := math.max(bar_index - pivOff, 0)
+    if inRngRefresh and not na(rngH)
+        [dP, dD, dE] = f_drawRange(rngPrem, rngDisc, rngEq)
+        rngPrem := dP
+        rngDisc := dD
+        rngEq := dE
+if barstate.islast and not na(rngH) and not na(rngL) and na(rngPrem)
+    [dP, dD, dE] = f_drawRange(rngPrem, rngDisc, rngEq)
+    rngPrem := dP
+    rngDisc := dD
+    rngEq := dE
+
+// C11 double range: Asia + London both compressed → combined cluster box
+var float drAH = na
+var float drAL = na
+var float drLH = na
+var float drLL = na
+var int drStartBar = na
+var float[] drHist = array.new<float>()
+var box drBox = na
+var label drLab = na
+if sessIdx == 0
+    if newSess or na(drAH)
+        drStartBar := bar_index
+        drAH := high
+        drAL := low
+    else
+        drAH := math.max(drAH, high)
+        drAL := math.min(drAL, low)
+if newSess and sessIdx == 1 and not na(drAH)
+    array.push(drHist, drAH - drAL)
+    while array.size(drHist) > 5
+        array.shift(drHist)
+if sessIdx == 1
+    drLH := math.max(nz(drLH, high), high)
+    drLL := math.min(nz(drLL, low), low)
+if newSess and sessIdx == 2
+    if not na(drLH) and not na(drAH) and array.size(drHist) >= 3
+        aR = drAH - drAL
+        lR = drLH - drLL
+        avgS = array.sum(drHist) / array.size(drHist)
+        if avgS > 0 and aR <= 0.5 * avgS and lR <= 0.5 * avgS
+            top = math.max(drAH, drLH)
+            bot = math.min(drAL, drLL)
+            if not na(drBox)
+                box.delete(drBox), label.delete(drLab)
+            drBox := box.new(nz(drStartBar, bar_index), top, bar_index, bot, xloc = xloc.bar_index,
+                 border_color = color.new(color.gray, 45), border_style = line.style_dashed,
+                 bgcolor = color.new(color.gray, 92), text = "double range",
+                 text_color = color.new(color.gray, 35), text_size = size.tiny,
+                 text_halign = text.align_left)
+            // extend the active range to cover both sub-boxes
+            rngH := math.max(nz(rngH, top), top)
+            rngL := math.min(nz(rngL, bot), bot)
+            [dP, dD, dE] = f_drawRange(rngPrem, rngDisc, rngEq)
+            rngPrem := dP
+            rngDisc := dD
+            rngEq := dE
+    drLH := na, drLL := na
+
+eqP = (rngH + rngL) / 2.0
+// ERL ↔ IRL direction facts
+dirLow = ta.lowest(low, 60)
+var string lastAction = "none"
+var string nextTarget = "—"
+
+// ══ Level engine (P3: solid primary / dashed secondary, names on the right) ═════════
+var line midLine = na
+var float moPrice = na
+var line wkH = na
+var line wkL = na
+var bool wkLocked = false
+
+// ta.* values are calculated on every bar here, so conditional blocks read correct numbers
+padV   = nz((ta.highest(high, 200) - ta.lowest(low, 200)) * 0.004, syminfo.mintick * 10)
+pad() => padV
+
+// live levels: one entry per name, a new value replaces the previous one (no pile-up)
+var string[] lvName    = array.new<string>()
+var line[]   lvLine    = array.new<line>()
+var color[]  lvCol     = array.new<color>()
+var bool[]   lvPrim    = array.new<bool>()
+var int[]    lvPend    = array.new<int>()     // +1/−1 = wick through on the last candle, waiting for the 2nd
+var int[]    lvPendBar = array.new<int>()
+var int[]    lvLast    = array.new<int>()     // bar of the last tag
+var bool[]   lvDone    = array.new<bool>()    // broken and held: no more tags
+
+f_dropLevel(name) =>
+    idx = array.indexof(lvName, name)
+    if idx >= 0
+        line.delete(array.get(lvLine, idx))
+        array.remove(lvName, idx)
+        array.remove(lvLine, idx)
+        array.remove(lvCol, idx)
+        array.remove(lvPrim, idx)
+        array.remove(lvPend, idx)
+        array.remove(lvPendBar, idx)
+        array.remove(lvDone, idx)
+        array.remove(lvLast, idx)
+
+f_regLevel(l, name, col, prim) =>
+    f_dropLevel(name)
+    array.push(lvName, name)
+    array.push(lvLine, l)
+    array.push(lvCol, col)
+    array.push(lvPrim, prim)
+    array.push(lvPend, 0)
+    array.push(lvPendBar, -9999)
+    array.push(lvLast, -9999)
+    array.push(lvDone, false)
+
+f_level(price, name, col) =>
+    l = line.new(bar_index, price, bar_index + inExtBars, price, xloc = xloc.bar_index, color = col, width = 1)
+    f_regLevel(l, name, col, true)
+
+// day / session trackers
+var float dayH = na
+var float dayL = na
+var float aH = na
+var float aL = na
+var float lonHH = na
+var float lonLL = na
+var float namH = na
+var float namL = na
+var float npmH = na
+var float npmL = na
+var float wkHi = na
+var float wkLo = na
+var int   wkStartBar = na
+
+// NY trading day starts with Asia at 18:00 NY: PDH/PDL = the day that just ended, formed at that moment
+newTD = newSess and sessIdx == 0
+if newTD
+    if inPrim and not na(dayH) and not na(dayL)
+        f_level(dayH, "PDH", cPDH)
+        f_level(dayL, "PDL", cPDH)
+    dayH := high
+    dayL := low
+else
+    dayH := math.max(nz(dayH, high), high)
+    dayL := math.min(nz(dayL, low), low)
+// Midnight Open = open of the 00:00 NY bar
+if newDay
+    moPrice := open
+
+// Asia H/L at London open (00:00 NY)
+if newSess and sessIdx == 1
+    if inPrim and not na(aH)
+        f_level(aH, "ASIA H", cAsia)
+        f_level(aL, "ASIA L", cAsia)
+if sessIdx == 0
+    if newSess
+        aH := high
+        aL := low
+    else
+        aH := math.max(nz(aH, high), high)
+        aL := math.min(nz(aL, low), low)
+
+// London H/L at 06:00
+if newSess and sessIdx == 2
+    if inPrim and not na(lonHH)
+        f_level(lonHH, "LON H", cLon)
+        f_level(lonLL, "LON L", cLon)
+if sessIdx == 1
+    if newSess
+        lonHH := high
+        lonLL := low
+    else
+        lonHH := math.max(nz(lonHH, high), high)
+        lonLL := math.min(nz(lonLL, low), low)
+
+// NYAM H/L at 12:00
+if newSess and sessIdx == 3
+    if inPrim and inShowNYAM and not na(namH)
+        f_level(namH, "NYAM H", cNyam)
+        f_level(namL, "NYAM L", cNyam)
+if sessIdx == 2
+    if newSess
+        namH := high
+        namL := low
+    else
+        namH := math.max(nz(namH, high), high)
+        namL := math.min(nz(namL, low), low)
+
+// NYPM (12:00-18:00 NY) H/L: forms when the new day's Asia starts (18:00), shown through Asia, gone at 00:00 when Asia's own H/L forms
+if newSess and sessIdx == 0
+    if inPrim and inShowNYPM and not na(npmH)
+        f_level(npmH, "NYPM H", cNypm)
+        f_level(npmL, "NYPM L", cNypm)
+if newSess and sessIdx == 1
+    f_dropLevel("NYPM H")
+    f_dropLevel("NYPM L")
+if sessIdx == 3
+    if newSess
+        npmH := high
+        npmL := low
+    else
+        npmH := math.max(nz(npmH, high), high)
+        npmL := math.min(nz(npmL, low), low)
+
+// Weekly H/L — grows Mon–Wed, locks Thu 00:00
+if nyDow == dayofweek.sunday and mins >= 1080 and na(wkStartBar)
+    wkStartBar := bar_index
+    wkHi := high
+    wkLo := low
+if newDay and nyDow == dayofweek.monday and na(wkStartBar)
+    wkStartBar := bar_index
+    wkHi := high
+    wkLo := low
+if inPrim and not na(wkStartBar) and not wkLocked
+    wkHi := math.max(nz(wkHi, high), high)
+    wkLo := math.min(nz(wkLo, low), low)
+    if na(wkH)
+        wkH := line.new(wkStartBar, wkHi, bar_index + inExtBars, wkHi, xloc = xloc.bar_index, color = cWkly, width = 1)
+        wkL := line.new(wkStartBar, wkLo, bar_index + inExtBars, wkLo, xloc = xloc.bar_index, color = cWkly, width = 1)
+    else
+        line.set_y1(wkH, wkHi), line.set_y2(wkH, wkHi)
+        line.set_y1(wkL, wkLo), line.set_y2(wkL, wkLo)
+if newDay and nyDow == dayofweek.thursday and not na(wkH)
+    wkLocked := true
+    // locked weekly high/low can now be swept or broken like the other primary levels
+    f_regLevel(wkH, "WEEKLY H", cWkly, true)
+    f_regLevel(wkL, "WEEKLY L", cWkly, true)
+if newDay and nyDow == dayofweek.monday
+    wkLocked := false
+    wkStartBar := bar_index
+    wkHi := high
+    wkLo := low
+    // last week's lines go; new ones are drawn from this Monday on
+    f_dropLevel("WEEKLY H")
+    f_dropLevel("WEEKLY L")
+    line.delete(wkH), line.delete(wkL)
+    wkH := na, wkL := na
+
+// MID — starts at 00:00 NY with that bar's open, stays until 18:00 NY (next Asia start)
+if newDay and inShowMID and na(midLine) and not na(moPrice)
+    midLine := line.new(bar_index, moPrice, bar_index + inExtBars, moPrice, xloc = xloc.bar_index,
+         color = cMid, width = 2)
+if crossed(1080) and not na(midLine)
+    line.delete(midLine)
+    midLine := na
+// MID touch alert
+midCross = ta.cross(close, moPrice)
+if not na(midLine) and not na(moPrice) and midCross
+    if math.abs(close - moPrice) < pad()
+        if a5
+            alert("Midnight Open (MID) touched @ " + str.tostring(close, format.mintick), alert.freq_once_per_bar_close)
+
+// ── Secondary: M15 swings (dashed) ──────────────────────────────
+[m15h, m15l] = request.security(syminfo.tickerid, "15", [ta.pivothigh(high, 10, 10), ta.pivotlow(low, 10, 10)], lookahead = barmerge.lookahead_off)
+// the HTF value repeats on every chart bar of that HTF bar: act only when it first appears
+f_fresh(x) => not na(x) and (na(x[1]) or x != x[1])
+m15hNew = f_fresh(m15h)
+m15lNew = f_fresh(m15l)
+var line[] m15Lines = array.new<line>()
+var string[] m15Names = array.new<string>()
+f_m15(price, txt) =>
+    l = line.new(bar_index, price, bar_index + inExtBars, price, xloc = xloc.bar_index,
+         color = cM15, width = 1, style = line.style_dashed)
+    array.push(m15Lines, l), array.push(m15Names, txt)
+    if array.size(m15Lines) > 10
+        line.delete(array.shift(m15Lines)), array.shift(m15Names)
+if inM15 and m15hNew
+    f_m15(m15h, "M15 H")
+if inM15 and m15lNew
+    f_m15(m15l, "M15 L")
+
+// London Q1/Q2 range H/L (M15 liquidity — secondary, dashed)
+var float lq1H = na
+var float lq1L = na
+var float lq2H = na
+var float lq2L = na
+if newSess and sessIdx == 1
+    lq1H := na, lq1L := na, lq2H := na, lq2L := na
+if inM15 and sessIdx == 1
+    if mins < 90
+        lq1H := math.max(nz(lq1H, high), high)
+        lq1L := math.min(nz(lq1L, low), low)
+    else if mins < 180
+        lq2H := math.max(nz(lq2H, high), high)
+        lq2L := math.min(nz(lq2L, low), low)
+f_m15q(price, txt) =>
+    l = line.new(bar_index, price, bar_index + inExtBars, price, xloc = xloc.bar_index,
+         color = cM15, width = 1, style = line.style_dashed)
+    f_regLevel(l, txt, cM15, false)
+if inM15 and sessIdx == 1 and crossed(90) and not na(lq1H)
+    f_m15q(lq1H, "LON Q1 H")
+    f_m15q(lq1L, "LON Q1 L")
+if inM15 and sessIdx == 1 and crossed(180) and not na(lq2H)
+    f_m15q(lq2H, "LON Q2 H")
+    f_m15q(lq2L, "LON Q2 L")
+
+// ── Secondary: M5 EQH / EQL (dashed) ───────────────────────────────────────
+[m5h, m5l] = request.security(syminfo.tickerid, "5", [ta.pivothigh(high, 5, 5), ta.pivotlow(low, 5, 5)], lookahead = barmerge.lookahead_off)
+m5hNew = f_fresh(m5h)
+m5lNew = f_fresh(m5l)
+var float lastPH = na
+var float lastPL = na
+var line[] eqLines = array.new<line>()
+var string[] eqNames = array.new<string>()
+f_eq(price, txt) =>
+    l = line.new(bar_index, price, bar_index + inExtBars, price, xloc = xloc.bar_index,
+         color = cM5eq, width = 1, style = line.style_dashed)
+    array.push(eqLines, l), array.push(eqNames, txt)
+    if array.size(eqLines) > 8
+        line.delete(array.shift(eqLines)), array.shift(eqNames)
+if inM5EQ and m5hNew
+    if not na(lastPH) and lastPH > 0 and math.abs(m5h - lastPH) / lastPH * 100.0 <= inEqTol
+        f_eq((m5h + lastPH) / 2.0, "EQH")
+        lastPH := na
+    else
+        lastPH := m5h
+if inM5EQ and m5lNew
+    if not na(lastPL) and lastPL > 0 and math.abs(m5l - lastPL) / lastPL * 100.0 <= inEqTol
+        f_eq((m5l + lastPL) / 2.0, "EQL")
+        lastPL := na
+    else
+        lastPL := m5l
+
+// ══ ORG / NDOG / NWOG ═══════════════════════════════════════════════════════
+var float orgClose = na
+var float orgOpen = na
+var bool orgUp = false
+var bool orgFilled = false
+var bool orgTapped = false
+var box orgBox = na
+var line orgCE = na
+var float ndogA = na
+var float ndogB = na
+var line nd1 = na
+var line nd2 = na
+var line ndCE = na
+var float nwA = na
+var float nwB = na
+var line nw1 = na
+var line nw2 = na
+var line nwCE = na
+
+rthM = inRTHClose == "16:15" ? 975 : inRTHClose == "17:00" ? 1020 : 975
+if mins >= rthM and mins < 1080 and (na(orgClose) or mins == rthM or (not na(mins[1]) and mins[1] < rthM))
+    orgClose := open     // first bar at/after the RTH close: its open = the closing price
+if crossed(570)   // 09:30 NY
+    orgOpen := open
+if inORG and not na(orgClose) and not na(orgOpen) and crossed(570)
+    if not na(orgBox)
+        box.delete(orgBox), line.delete(orgCE)
+    top = math.max(orgClose, orgOpen)
+    bot = math.min(orgClose, orgOpen)
+    orgUp := orgOpen > orgClose
+    orgFilled := false
+    orgTapped := false
+    orgBox := box.new(left = bar_index, top = top, right = bar_index + inExtBars, bottom = bot,
+         border_color = color.new(#F0B90B, 40), bgcolor = color.new(#F0B90B, 88),
+         text = "ORG", text_color = color.new(#F0B90B, 10), text_size = size.tiny, text_halign = text.align_left)
+    orgCE := line.new(bar_index, (top + bot) / 2.0, bar_index + inExtBars, (top + bot) / 2.0,
+         xloc = xloc.bar_index, color = color.new(#F0B90B, 30), width = 1, style = line.style_dashed)
+if not na(orgBox) and inGapCE == false and not na(orgCE)
+    line.delete(orgCE), orgCE := na
+if not na(orgBox)
+    // tap / fill state
+    bt = box.get_top(orgBox), bb = box.get_bottom(orgBox)
+    // filled = price traded back to the prior RTH close (gap up: bottom edge, gap down: top edge)
+    if orgUp ? low <= bb : high >= bt
+        orgFilled := true
+    if orgFilled
+        if inFadeGap
+            box.set_bgcolor(orgBox, color.new(#F0B90B, 96))
+    else if low <= bt and high >= bb
+        orgTapped := true
+
+// last close before 17:00 NY (also works on CFDs that have no 17:00–18:00 bars)
+if sessIdx == 3 and mins < 1020
+    ndogA := close
+if crossed(1080) and inNDOG and not na(ndogA)
+    ndogB := open
+    if not na(nd1)
+        line.delete(nd1), line.delete(nd2), line.delete(ndCE)
+    nd1 := line.new(bar_index, math.max(ndogA, ndogB), bar_index + inExtBars, math.max(ndogA, ndogB), xloc = xloc.bar_index, color = cAsia, width = 1, style = line.style_dotted)
+    nd2 := line.new(bar_index, math.min(ndogA, ndogB), bar_index + inExtBars, math.min(ndogA, ndogB), xloc = xloc.bar_index, color = cAsia, width = 1, style = line.style_dotted)
+    if inGapCE
+        ndMid = (math.max(ndogA, ndogB) + math.min(ndogA, ndogB)) / 2.0
+        ndCE := line.new(bar_index, ndMid, bar_index + inExtBars, ndMid, xloc = xloc.bar_index, color = color.new(cAsia, 30), width = 1, style = line.style_dashed)
+
+if nyDow == dayofweek.friday and mins < 1020
+    nwA := close
+if nyDow == dayofweek.sunday and inNWOG and not na(nwA) and na(nw1)
+    nwB := open
+    nw1 := line.new(bar_index, math.max(nwA, nwB), bar_index + inExtBars, math.max(nwA, nwB), xloc = xloc.bar_index, color = cWkly, width = 2, style = line.style_dotted)
+    nw2 := line.new(bar_index, math.min(nwA, nwB), bar_index + inExtBars, math.min(nwA, nwB), xloc = xloc.bar_index, color = cWkly, width = 2, style = line.style_dotted)
+    if inGapCE
+        nwMid = (math.max(nwA, nwB) + math.min(nwA, nwB)) / 2.0
+        nwCE := line.new(bar_index, nwMid, bar_index + inExtBars, nwMid, xloc = xloc.bar_index, color = color.new(cWkly, 30), width = 1, style = line.style_dashed)
+if nyDow == dayofweek.friday and not na(nw1)
+    line.delete(nw1), line.delete(nw2), line.delete(nwCE)
+    nw1 := na, nw2 := na, nwCE := na
+
+// ══ CISD mini-engine (breaker gate only) ═══════════════════════════════════
+var int streak = 0
+var float firstOpen = na
+var int cisAt = -9999
+bullBody = close > open
+bearBody = close < open
+// test against the finished series BEFORE this candle updates the streak
+if streak <= -2 and bullBody and close > nz(firstOpen, close)
+    cisAt := bar_index
+if streak >= 2 and bearBody and close < nz(firstOpen, close)
+    cisAt := bar_index
+if bullBody
+    streak := streak < 0 ? 1 : streak + 1
+    if streak == 1
+        firstOpen := open
+else if bearBody
+    streak := streak > 0 ? -1 : streak - 1
+    if streak == -1
+        firstOpen := open
+cisRecent = bar_index - cisAt <= 10
+
+// ══ Zone engine: OB → FVG/IFVG → Breaker ═══════════════════════════════════
+var box[] obB = array.new<box>()
+var float[] obT = array.new<float>()
+var float[] obBt = array.new<float>()
+var int[] obBar = array.new<int>()
+var bool[] obBull = array.new<bool>()
+var box[] fvgB = array.new<box>()
+var float[] fvgT = array.new<float>()
+var float[] fvgBt = array.new<float>()
+var int[] fvgBar = array.new<int>()
+var bool[] fvgBull = array.new<bool>()
+var int[] fvgState = array.new<int>()     // 0 active · 1 tapped · 2 IFVG · 3 filled
+var int[] fvgTouch = array.new<int>()
+var bool[] fvgStr = array.new<bool>()      // passed the strict filter
+var bool[] obStr = array.new<bool>()
+var box[] brkB = array.new<box>()
+var float[] brkT = array.new<float>()
+var float[] brkBt = array.new<float>()
+var int[] brkBar = array.new<int>()
+var bool[] brkBull = array.new<bool>()
+var label[] tagLabs = array.new<label>()
+var line[] obCE = array.new<line>()
+var line[] fvgCE = array.new<line>()
+var line[] brkCE = array.new<line>()
+
+CAP = inStrict ? 40 : 250
+f_delOldestOB() =>
+    while array.size(obB) > CAP
+        box.delete(array.shift(obB)), array.shift(obT), array.shift(obBt), array.shift(obBar), array.shift(obBull), array.shift(obStr)
+        line.delete(array.shift(obCE))
+f_delOldestFVG() =>
+    while array.size(fvgB) > CAP
+        box.delete(array.shift(fvgB)), array.shift(fvgT), array.shift(fvgBt), array.shift(fvgBar), array.shift(fvgBull), array.shift(fvgState), array.shift(fvgTouch), array.shift(fvgStr)
+        line.delete(array.shift(fvgCE))
+f_delOldestBRK() =>
+    while array.size(brkB) > CAP
+        box.delete(array.shift(brkB)), array.shift(brkT), array.shift(brkBt), array.shift(brkBar), array.shift(brkBull)
+        line.delete(array.shift(brkCE))
+f_tag(x, y, txt, col, up) =>
+    lb = label.new(x, y, txt, xloc = xloc.bar_index, style = up ? label.style_label_down : label.style_label_up,
+         color = col, textcolor = color.white, size = size.tiny)
+    array.push(tagLabs, lb)
+    if array.size(tagLabs) > 30
+        label.delete(array.shift(tagLabs))
+f_ext(mode) => mode == "Far right" ? extend.right : extend.none
+
+// OB detection: opposing candle + displacement ≥1.5× its range within inDispBars
+avgBody = ta.sma(math.abs(close - open), 20)
+if inOB and not na(avgBody) and avgBody > 0
+    // bullish OB = prior red candle before strong up displacement
+    if close > open and close[1] < open[1] and bar_index >= 2
+        obRange = high[1] - low[1]
+        dispOk = (close - low[1]) >= 1.5 * obRange and math.abs(close - open) > 1.2 * avgBody
+        if obRange > 0 and (dispOk or (not inStrict and close > high[1]))
+            locOk = na(rngH) or low[1] < (rngH + rngL) / 2.0   // Discount only
+            obGood = dispOk and locOk and (rngH - nz(rngL, rngH)) > 0 and obRange <= inObMaxSz / 100.0 * (rngH - rngL)
+            if obGood or not inStrict
+                b = box.new(left = bar_index - 1, top = high[1], right = bar_index + 5, bottom = low[1],
+                     border_color = color.new(cObBull, obGood ? 10 : 55), bgcolor = color.new(cObBull, obGood ? 72 : 88),
+                     text = "OB", text_color = color.new(cObBull, 0), text_size = size.tiny, text_halign = text.align_left)
+                if inObExt == "Far right"
+                    box.set_right(b, bar_index), box.set_extend(b, extend.right)
+                array.push(obB, b), array.push(obT, high[1]), array.push(obBt, low[1])
+                array.push(obBar, bar_index - 1), array.push(obBull, true), array.push(obStr, obGood)
+                obCEl = line.new(bar_index - 1, (high[1] + low[1]) / 2.0, bar_index + 5, (high[1] + low[1]) / 2.0,
+                     xloc = xloc.bar_index, color = color.new(cObBull, 0), width = 1, extend = inObExt == "Far right" ? extend.right : extend.none)
+                array.push(obCE, obCEl)
+                if inCELabel
+                    label.new(bar_index - 1, (high[1] + low[1]) / 2.0, "CE", xloc = xloc.bar_index, style = label.style_none, textcolor = color.new(cObBull, 0), size = size.tiny)
+                f_delOldestOB()
+    // bearish OB = prior green candle before strong down displacement
+    if close < open and close[1] > open[1] and bar_index >= 2
+        obRange = high[1] - low[1]
+        dispOk = (high[1] - close) >= 1.5 * obRange and math.abs(close - open) > 1.2 * avgBody
+        if obRange > 0 and (dispOk or (not inStrict and close < low[1]))
+            locOk = na(rngH) or low[1] > (rngH + rngL) / 2.0   // Premium only
+            obGood = dispOk and locOk and (rngH - nz(rngL, rngH)) > 0 and obRange <= inObMaxSz / 100.0 * (rngH - rngL)
+            if obGood or not inStrict
+                b = box.new(left = bar_index - 1, top = high[1], right = bar_index + 5, bottom = low[1],
+                     border_color = color.new(cObBear, obGood ? 10 : 55), bgcolor = color.new(cObBear, obGood ? 72 : 88),
+                     text = "OB", text_color = color.new(cObBear, 0), text_size = size.tiny, text_halign = text.align_left)
+                if inObExt == "Far right"
+                    box.set_right(b, bar_index), box.set_extend(b, extend.right)
+                array.push(obB, b), array.push(obT, high[1]), array.push(obBt, low[1])
+                array.push(obBar, bar_index - 1), array.push(obBull, false), array.push(obStr, obGood)
+                obCEl = line.new(bar_index - 1, (high[1] + low[1]) / 2.0, bar_index + 5, (high[1] + low[1]) / 2.0,
+                     xloc = xloc.bar_index, color = color.new(cObBear, 0), width = 1, extend = inObExt == "Far right" ? extend.right : extend.none)
+                array.push(obCE, obCEl)
+                if inCELabel
+                    label.new(bar_index - 1, (high[1] + low[1]) / 2.0, "CE", xloc = xloc.bar_index, style = label.style_none, textcolor = color.new(cObBear, 0), size = size.tiny)
+                f_delOldestOB()
+
+// FVG detection (3-candle) with OB-in-presence gate
+fvgSzPct = (rngH - nz(rngL, rngH)) > 0 ? 100.0 : 0.0
+if inFVG and bar_index >= 2
+    // bullish FVG: wick-to-wick (default) or body mode
+    bullGap = inFvgBody ? math.min(open, close) > math.max(open[2], close[2]) : low > high[2]
+    if bullGap
+        gapTop = inFvgBody ? math.min(open, close) : low
+        gapBot = inFvgBody ? math.max(open[2], close[2]) : high[2]
+        gapSz = gapTop - gapBot
+        ctx = false
+        if array.size(obB) > 0
+            for i = 0 to array.size(obB) - 1
+                if array.get(obStr, i) and array.get(obBull, i) and array.get(obBar, i) <= bar_index - 2 and bar_index - 2 - array.get(obBar, i) <= inObCtx
+                    ctx := true
+        sizeOk = gapSz > 0 and (fvgSzPct == 0.0 or gapSz >= inMinFvg / 100.0 * close) and (rngH - nz(rngL, rngH) == 0 or gapSz <= inMaxFvg / 100.0 * (rngH - rngL))
+        fvgGood = ctx and sizeOk
+        if fvgGood or (not inStrict and gapSz > 0)
+            extm = f_ext(inFvgExt)
+            b = box.new(left = bar_index - 2, top = gapTop, right = bar_index + 5, bottom = gapBot,
+                 border_color = color.new(cFvgBull, fvgGood ? 25 : 60), bgcolor = color.new(cFvgBull, fvgGood ? 82 : 91),
+                 extend = extm, text = inCELabel ? "FVG" : "", text_color = color.new(cFvgBull, 0),
+                 text_size = size.tiny, text_halign = text.align_left)
+            array.push(fvgB, b), array.push(fvgT, gapTop), array.push(fvgBt, gapBot)
+            array.push(fvgBar, bar_index - 2), array.push(fvgBull, true), array.push(fvgState, 0), array.push(fvgTouch, 0), array.push(fvgStr, fvgGood)
+            mid = (gapTop + gapBot) / 2.0
+            cEl = line.new(bar_index - 2, mid, bar_index + 5, mid, xloc = xloc.bar_index,
+                 color = color.new(cFvgBull, 20), width = 1, style = line.style_dashed,
+                 extend = inFvgExt == "Far right" ? extend.right : extend.none)
+            array.push(fvgCE, cEl)
+            if inCELabel
+                label.new(bar_index - 2, mid, "CE", xloc = xloc.bar_index, style = label.style_none, textcolor = color.new(cFvgBull, 0), size = size.tiny)
+            f_delOldestFVG()
+            if a2 and fvgGood
+                alert("FVG formed bull @ " + str.tostring(gapTop, format.mintick), alert.freq_once_per_bar_close)
+        else if not ctx and inRejected
+            b = box.new(left = bar_index - 2, top = gapTop, right = bar_index, bottom = gapBot,
+                 border_color = color.new(color.gray, 60), bgcolor = color.new(color.gray, 94),
+                 text = "no OB context", text_color = color.new(color.gray, 30), text_size = size.tiny, text_halign = text.align_left)
+    // bearish FVG: wick-to-wick (default) or body mode
+    bearGap = inFvgBody ? math.max(open, close) < math.min(open[2], close[2]) : high < low[2]
+    if bearGap
+        gapTop = inFvgBody ? math.min(open[2], close[2]) : low[2]
+        gapBot = inFvgBody ? math.max(open, close) : high
+        gapSz = gapTop - gapBot
+        ctx = false
+        if array.size(obB) > 0
+            for i = 0 to array.size(obB) - 1
+                if array.get(obStr, i) and array.get(obBull, i) == false and array.get(obBar, i) <= bar_index - 2 and bar_index - 2 - array.get(obBar, i) <= inObCtx
+                    ctx := true
+        sizeOk = gapSz > 0 and (fvgSzPct == 0.0 or gapSz >= inMinFvg / 100.0 * close) and (rngH - nz(rngL, rngH) == 0 or gapSz <= inMaxFvg / 100.0 * (rngH - rngL))
+        fvgGood = ctx and sizeOk
+        if fvgGood or (not inStrict and gapSz > 0)
+            extm = f_ext(inFvgExt)
+            b = box.new(left = bar_index - 2, top = gapTop, right = bar_index + 5, bottom = gapBot,
+                 border_color = color.new(cFvgBear, fvgGood ? 25 : 60), bgcolor = color.new(cFvgBear, fvgGood ? 82 : 91),
+                 extend = extm, text = inCELabel ? "FVG" : "", text_color = color.new(cFvgBear, 0),
+                 text_size = size.tiny, text_halign = text.align_left)
+            array.push(fvgB, b), array.push(fvgT, gapTop), array.push(fvgBt, gapBot)
+            array.push(fvgBar, bar_index - 2), array.push(fvgBull, false), array.push(fvgState, 0), array.push(fvgTouch, 0), array.push(fvgStr, fvgGood)
+            mid = (gapTop + gapBot) / 2.0
+            cEl = line.new(bar_index - 2, mid, bar_index + 5, mid, xloc = xloc.bar_index,
+                 color = color.new(cFvgBear, 20), width = 1, style = line.style_dashed,
+                 extend = inFvgExt == "Far right" ? extend.right : extend.none)
+            array.push(fvgCE, cEl)
+            if inCELabel
+                label.new(bar_index - 2, mid, "CE", xloc = xloc.bar_index, style = label.style_none, textcolor = color.new(cFvgBear, 0), size = size.tiny)
+            f_delOldestFVG()
+            if a2 and fvgGood
+                alert("FVG formed bear @ " + str.tostring(gapTop, format.mintick), alert.freq_once_per_bar_close)
+        else if not ctx and inRejected
+            b = box.new(left = bar_index - 2, top = gapTop, right = bar_index, bottom = gapBot,
+                 border_color = color.new(color.gray, 60), bgcolor = color.new(color.gray, 94),
+                 text = "no OB context", text_color = color.new(color.gray, 30), text_size = size.tiny, text_halign = text.align_left)
+
+// FVG lifecycle: CE (dashed), touch ▲/▼ (max 3), tap → IFVG flip, fill → fade
+if array.size(fvgB) > 0
+    for i = 0 to array.size(fvgB) - 1
+        st = array.get(fvgState, i)
+        if st == 0 or st == 1
+            b = array.get(fvgB, i)
+            tp = array.get(fvgT, i)
+            bt = array.get(fvgBt, i)
+            bull = array.get(fvgBull, i)
+            // touch
+            if inTouch and array.get(fvgStr, i) and low <= tp and high >= bt and array.get(fvgTouch, i) < 3 and bar_index - array.get(fvgBar, i) > 2
+                yT = bull ? bt - pad() * 2 : tp + pad() * 2
+                label.new(bar_index, yT, bull ? "▲" : "▼", xloc = xloc.bar_index, style = label.style_none,
+                     textcolor = bull ? color.new(cFvgBull, 0) : color.new(cFvgBear, 0), size = size.small)
+                array.set(fvgTouch, i, array.get(fvgTouch, i) + 1)
+                if array.get(fvgTouch, i) == 1 and st == 0
+                    array.set(fvgState, i, 1)
+            // IFVG flip: body close through opposite edge
+            if bull and close < bt and close < open and inIFVG
+                box.set_border_color(b, color.new(cIfgBear, 20))
+                box.set_bgcolor(b, color.new(cIfgBear, 82))
+                cisdOk = bar_index - cisAt <= 5
+                box.set_text(b, "IFVG " + nyStamp() + (cisdOk ? " +CISD" : ""))
+                box.set_text_color(b, color.new(cIfgBear, 0))
+                array.set(fvgState, i, 2)
+                if array.get(fvgStr, i)
+                    lastAction := "IFVG flip bear @ " + str.tostring(bt, format.mintick)
+                    nextTarget := "target: opposite ERL"
+                if a3 and array.get(fvgStr, i)
+                    alert("IFVG flip bull→bear @ " + str.tostring(bt, format.mintick), alert.freq_once_per_bar_close)
+            if not bull and close > tp and close > open and inIFVG
+                box.set_border_color(b, color.new(cIfgBull, 20))
+                box.set_bgcolor(b, color.new(cIfgBull, 82))
+                cisdOk = bar_index - cisAt <= 5
+                box.set_text(b, "IFVG " + nyStamp() + (cisdOk ? " +CISD" : ""))
+                box.set_text_color(b, color.new(cIfgBull, 0))
+                array.set(fvgState, i, 2)
+                if array.get(fvgStr, i)
+                    lastAction := "IFVG flip bear→bull @ " + str.tostring(tp, format.mintick)
+                    nextTarget := "target: opposite ERL"
+                if a3 and array.get(fvgStr, i)
+                    alert("IFVG flip bear→bull @ " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+            // fill → fade
+            if array.get(fvgState, i) != 2 and ((bull and close < bt) or (not bull and close > tp))
+                array.set(fvgState, i, 3)
+                if inFadeFvg
+                    box.set_bgcolor(b, color.new(bull ? cFvgBull : cFvgBear, 95))
+
+// Breaker: OB violated by body close + FVG overlap within 5 bars + recent CISD
+atr14 = ta.atr(14)
+if inBRK and array.size(obB) > 0
+    for i = array.size(obB) - 1 to 0
+        b = array.get(obB, i)
+        bt = array.get(obBt, i)
+        tp = array.get(obT, i)
+        bull = array.get(obBull, i)
+        violated = bull ? (close < bt and close < open) : (close > tp and close > open)
+        if violated
+            // FVG present within distance + overlap
+            fvgOk = false
+            fvgPass = false      // same test, strict FVGs only
+            if array.size(fvgB) > 0
+                for j = 0 to array.size(fvgB) - 1
+                    if bar_index - array.get(fvgBar, j) <= inBrkDist and math.abs(array.get(fvgT, j) - tp) <= (tp - bt) * 1.5 + nz(atr14, 0) * 0.5
+                        fvgOk := true
+                        if array.get(fvgStr, j)
+                            fvgPass := true
+            brkGood = array.get(obStr, i) and fvgPass
+            if (brkGood or (fvgOk and not inStrict)) and cisRecent
+                col = bull ? cBrkBear : cBrkBull   // failed bullish OB = bearish breaker
+                nb = box.new(left = array.get(obBar, i), top = tp, right = bar_index + 5, bottom = bt,
+                     border_color = color.new(col, 10), border_style = line.style_dashed,
+                     bgcolor = color.new(col, brkGood ? 74 : 88), text = "Breaker +FVG+CISD", text_color = color.new(col, 0),
+                     text_size = size.tiny, text_halign = text.align_left)
+                if inBrkExt == "Far right"
+                    box.set_right(nb, bar_index), box.set_extend(nb, extend.right)
+                array.push(brkB, nb), array.push(brkT, tp), array.push(brkBt, bt)
+                array.push(brkBar, bar_index), array.push(brkBull, not bull)
+                midB = (tp + bt) / 2.0
+                cEl = line.new(array.get(obBar, i), midB, bar_index + 5, midB, xloc = xloc.bar_index,
+                     color = color.new(col, 0), width = 1, style = line.style_solid,
+                     extend = inBrkExt == "Far right" ? extend.right : extend.none)
+                array.push(brkCE, cEl)
+                f_delOldestBRK()
+                line.delete(array.get(obCE, i))
+                box.delete(b)
+                array.remove(obB, i), array.remove(obT, i), array.remove(obBt, i)
+                array.remove(obBar, i), array.remove(obBull, i), array.remove(obStr, i), array.remove(obCE, i)
+                if a4 and brkGood
+                    alert("Breaker validated (OB+FVG+CISD) @ " + str.tostring(close, format.mintick), alert.freq_once_per_bar_close)
+            else if violated
+                // OB void (body closed through) — faded when not drawing rejected detail
+                if inRejected
+                    box.set_bgcolor(b, color.new(color.gray, 94))
+                    box.set_text(b, "OB: body closed through")
+                    box.set_text_color(b, color.new(color.gray, 30))
+                    line.delete(array.get(obCE, i))
+                    array.remove(obB, i), array.remove(obT, i), array.remove(obBt, i)
+                    array.remove(obBar, i), array.remove(obBull, i), array.remove(obStr, i), array.remove(obCE, i)
+                else
+                    box.set_bgcolor(b, color.new(color.gray, 92))
+                    box.set_border_color(b, color.new(color.gray, 85))
+                    line.delete(array.get(obCE, i))
+                    array.remove(obB, i), array.remove(obT, i), array.remove(obBt, i)
+                    array.remove(obBar, i), array.remove(obBull, i), array.remove(obStr, i), array.remove(obCE, i)
+
+// ══ Sweep vs True-Break classifier (C7.5: signatures + facts) ══════════════
+[d1c, d1c1] = request.security(syminfo.tickerid, "D", [close, close[1]], lookahead = barmerge.lookahead_off)
+htfUp = d1c >= d1c1
+var float pendLvl = na
+var int pendBar = na
+var string pendName = ""      // pend* = M15 / EQ levels only; primary levels keep their own state
+var int pendDir = 0           // +1 level hit from below · −1 from above
+var int lastTagBar = -9999
+var int fBar = -9999          // BREAK fact scheduled at 2nd candle
+var int fDir = 0
+var float fLvl = na
+f_fvgNear(wantBull) =>
+    ok = false
+    if array.size(fvgB) > 0
+        for j = 0 to array.size(fvgB) - 1
+            if array.get(fvgStr, j) and math.abs(array.get(fvgBar, j) - bar_index) <= 3 and array.get(fvgBull, j) == wantBull
+                ok := true
+    ok
+// BREAK fact lands on the 2nd candle (reports held / re-entered)
+if fBar == bar_index - 1 and not na(fLvl)
+    held = fDir == 1 ? close > fLvl : close < fLvl
+    label.new(bar_index, fDir == 1 ? high + pad() : low - pad(),
+         "2nd candle: " + (held ? "held" : "re-entered") + " · FVG " +
+         (f_fvgNear(fDir == 1) ? "yes" : "no") + " · " + ((fDir == 1) == htfUp ? "with HTF draw" : "against HTF draw"),
+         xloc = xloc.bar_index, style = label.style_none,
+         textcolor = color.new(color.white, 45), size = size.tiny)
+    fBar := -9999
+f_drawFact(kind, dir, yP) =>
+    // FVG signature: BREAK wants same-direction FVG; SWEEP wants opposite (rejection leg)
+    fvgWantBull = kind == "BREAK" ? dir == 1 : dir != 1
+    htf = (dir == 1) == htfUp ? "with HTF draw" : "against HTF draw"
+    label.new(bar_index, yP, "2nd candle: " + (kind == "SWEEP" ? "re-entered" : "held") +
+         " · FVG " + (f_fvgNear(fvgWantBull) ? "yes" : "no") + " · " + htf,
+         xloc = xloc.bar_index, style = label.style_none,
+         textcolor = color.new(color.white, 45), size = size.tiny)
+checkLv(price, name) =>
+    res = ""
+    if not na(price)
+        if high >= price and nz(close[1], price) < price
+            res := close > price ? "BREAK" : "PENDING_UP"
+        if low <= price and nz(close[1], price) > price
+            res := close < price ? "BREAK" : "PENDING_DN"
+    res
+f_join(a, b) => a == "" ? b : a + " · " + b
+cUpBrk = color.new(color.red, 30)
+cDnBrk = color.new(color.green, 30)
+cSwp   = color.new(color.orange, 30)
+
+// ── PDH/PDL · ASIA · LON · NYAM · NYPM · WEEKLY (locked) · LON Q1/Q2 ──
+// highs are tested from below, lows from above; levels hit together share one tag
+string swUp = ""
+string swDn = ""
+string brUp = ""
+string brDn = ""
+float brUpLv = na
+float brDnLv = na
+if inClass and array.size(lvName) > 0
+    for k = 0 to array.size(lvName) - 1
+        nm = array.get(lvName, k)
+        lp = line.get_y1(array.get(lvLine, k))
+        if not na(lp) and (array.get(lvPrim, k) or inClassScp == "primary+sec")
+            isHi  = str.endswith(nm, "H")
+            out   = isHi ? close > lp : close < lp
+            back  = isHi ? close < lp : close > lp
+            // broke on the last candle but closed back inside: the level can be tagged again later
+            if array.get(lvDone, k) and array.get(lvLast, k) == bar_index - 1 and back
+                array.set(lvDone, k, false)
+            bool isBrk = false
+            bool isSwp = false
+            if array.get(lvPend, k) != 0
+                // second-candle rule: back inside = SWEEP, closed beyond = BREAK
+                if array.get(lvPendBar, k) == bar_index - 1
+                    isSwp := back
+                    isBrk := out
+                array.set(lvPend, k, 0)
+            else if not array.get(lvDone, k) and bar_index - array.get(lvLast, k) > 10
+                hit = isHi ? (high >= lp and nz(close[1], lp) < lp) : (low <= lp and nz(close[1], lp) > lp)
+                if hit
+                    if out
+                        isBrk := true
+                    else
+                        array.set(lvPend, k, isHi ? 1 : -1)
+                        array.set(lvPendBar, k, bar_index)
+            if isSwp or isBrk
+                array.set(lvLast, k, bar_index)
+            if isBrk
+                array.set(lvDone, k, true)
+                if isHi
+                    brUp := f_join(brUp, nm)
+                    brUpLv := lp
+                else
+                    brDn := f_join(brDn, nm)
+                    brDnLv := lp
+            if isSwp
+                if isHi
+                    swUp := f_join(swUp, nm)
+                else
+                    swDn := f_join(swDn, nm)
+
+anyPrim = swUp != "" or swDn != "" or brUp != "" or brDn != ""
+if anyPrim
+    lastTagBar := bar_index
+if swUp != ""
+    f_tag(bar_index, math.max(high, high[1]), "SWEEP " + swUp, cSwp, true)
+    f_drawFact("SWEEP", 1, math.max(high, high[1]) + pad() * 4)
+    lastAction := "swept " + swUp
+    nextTarget := "target: IRL fill"
+    if a1
+        alert(swUp + " SWEPT — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+if swDn != ""
+    f_tag(bar_index, math.min(low, low[1]), "SWEEP " + swDn, cSwp, false)
+    f_drawFact("SWEEP", -1, math.min(low, low[1]) - pad() * 4)
+    lastAction := "swept " + swDn
+    nextTarget := "target: IRL fill"
+    if a1
+        alert(swDn + " SWEPT — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+if brUp != ""
+    f_tag(bar_index, high, "BREAK " + brUp, cUpBrk, true)
+    fBar := bar_index, fDir := 1, fLvl := brUpLv
+    if a1
+        alert(brUp + " BROKE — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+if brDn != ""
+    f_tag(bar_index, low, "BREAK " + brDn, cDnBrk, false)
+    fBar := bar_index, fDir := -1, fLvl := brDnLv
+    if a1
+        alert(brDn + " BROKE — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+
+if inClass and bar_index - lastTagBar > 10
+    // MID
+    if not na(moPrice) and sessIdx != 0
+        r = checkLv(moPrice, "MID")
+        if r == "BREAK"
+            midUp = close > moPrice
+            f_tag(bar_index, midUp ? high : low, "BREAK MID", midUp ? color.new(color.red, 30) : color.new(color.green, 30), midUp)
+            lastTagBar := bar_index
+            fBar := bar_index, fDir := midUp ? 1 : -1, fLvl := moPrice
+            if a1
+                alert("MID BROKE — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+    // second-candle rule: re-entry → SWEEP · hold → BREAK upgrade
+    if not na(pendLvl) and bar_index == pendBar + 1
+        pUp = pendDir == 1
+        if pUp ? close < pendLvl : close > pendLvl
+            f_tag(bar_index, pUp ? high : low, "SWEEP " + pendName, color.new(color.orange, 30), pUp)
+            lastTagBar := bar_index
+            f_drawFact("SWEEP", pendDir, pUp ? high + pad() * 2 : low - pad() * 2)
+            lastAction := "swept " + pendName + " @ " + str.tostring(pendLvl, format.mintick)
+            nextTarget := "target: IRL fill"
+            if a1
+                alert(pendName + " SWEPT — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+        else if pUp ? close > pendLvl : close < pendLvl
+            f_tag(bar_index - 1, pUp ? high[1] : low[1], "BREAK " + pendName, pUp ? color.new(color.red, 30) : color.new(color.green, 30), pUp)
+            lastTagBar := bar_index
+            fBar := bar_index, fDir := pendDir, fLvl := pendLvl
+            if a1
+                alert(pendName + " BROKE — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+        pendLvl := na
+    // secondary levels (M15 / M5-EQ lines), both directions; a primary hit on this bar has priority
+    if inClassScp == "primary+sec"
+        nM15 = array.size(m15Lines)
+        nSec = nM15 + array.size(eqLines)
+        if nSec > 0
+            for k = 0 to nSec - 1
+                if lastTagBar != bar_index and nz(pendBar, -1) != bar_index
+                    secName = k < nM15 ? array.get(m15Names, k) : array.get(eqNames, k - nM15)
+                    lp = line.get_y1(k < nM15 ? array.get(m15Lines, k) : array.get(eqLines, k - nM15))
+                    secHi = str.endswith(secName, "H")
+                    r = (secHi ? nz(close[1], lp) < lp : nz(close[1], lp) > lp) ? checkLv(lp, secName) : ""
+                    if r == "BREAK"
+                        sUp = close > lp
+                        f_tag(bar_index, sUp ? high : low, "BREAK " + secName, sUp ? color.new(color.red, 30) : color.new(color.green, 30), sUp)
+                        lastTagBar := bar_index
+                        fBar := bar_index, fDir := sUp ? 1 : -1, fLvl := lp
+                        if a1
+                            alert(secName + " BROKE — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+                    else if r != ""
+                        pendLvl := lp, pendBar := bar_index, pendName := secName, pendDir := r == "PENDING_UP" ? 1 : -1
+
+// FVG tap → IRL fact (when a validated FVG gets its first touch)
+if array.size(fvgB) > 0 and low <= array.get(fvgT, array.size(fvgB) - 1) and high >= array.get(fvgBt, array.size(fvgB) - 1)
+    if array.get(fvgStr, array.size(fvgB) - 1) and array.get(fvgState, array.size(fvgB) - 1) <= 1 and bar_index - array.get(fvgBar, array.size(fvgB) - 1) > 2
+        lastAction := "tapped IRL @ " + str.tostring(array.get(fvgT, array.size(fvgB) - 1), format.mintick)
+        nextTarget := "target: opposite ERL"
+
+// ══ Right side: line ends + level names just past the last candle ══════════
+var float[]  rPx  = array.new<float>()
+var string[] rTx  = array.new<string>()
+var color[]  rCol = array.new<color>()
+var bool[]   rBig = array.new<bool>()
+var label[]  rLab = array.new<label>()
+f_add(price, txt, col, big) =>
+    if not na(price)
+        array.push(rPx, price)
+        array.push(rTx, txt)
+        array.push(rCol, col)
+        array.push(rBig, big)
+f_endLine(l, x) =>
+    if not na(l)
+        line.set_x2(l, x)
+f_endBox(b, x) =>
+    if not na(b)
+        box.set_right(b, x)
+
+if barstate.islast
+    xEnd = bar_index + inExtBars
+    while array.size(rLab) > 0
+        label.delete(array.pop(rLab))
+    array.clear(rPx), array.clear(rTx), array.clear(rCol), array.clear(rBig)
+    // most important first: the first name in a merged group sets its color
+    if array.size(lvName) > 0
+        for k = 0 to array.size(lvName) - 1
+            f_endLine(array.get(lvLine, k), xEnd)
+            if array.get(lvPrim, k)
+                f_add(line.get_y1(array.get(lvLine, k)), array.get(lvName, k), array.get(lvCol, k), true)
+    if not na(wkH) and not wkLocked
+        f_endLine(wkH, xEnd)
+        f_endLine(wkL, xEnd)
+        f_add(wkHi, "WEEKLY H", cWkly, true)
+        f_add(wkLo, "WEEKLY L", cWkly, true)
+    if not na(midLine)
+        f_endLine(midLine, xEnd)
+        f_add(moPrice, "MID" + (inSideFacts ? (close < moPrice ? " (price below)" : " (price above)") : ""), cMid, true)
+    if not na(orgBox)
+        f_endBox(orgBox, xEnd)
+        f_endLine(orgCE, xEnd)
+        f_add((box.get_top(orgBox) + box.get_bottom(orgBox)) / 2.0, "ORG 50%" + (orgFilled ? " (filled)" : orgTapped ? " (tapped)" : ""), color.new(#F0B90B, 10), false)
+    if not na(nd1)
+        f_endLine(nd1, xEnd)
+        f_endLine(nd2, xEnd)
+        f_endLine(ndCE, xEnd)
+        f_add(line.get_y1(nd1), "NDOG", cAsia, false)
+        if inGapCE
+            f_add((line.get_y1(nd1) + line.get_y1(nd2)) / 2.0, "NDOG 50%", cAsia, false)
+    if not na(nw1)
+        f_endLine(nw1, xEnd)
+        f_endLine(nw2, xEnd)
+        f_endLine(nwCE, xEnd)
+        f_add(line.get_y1(nw1), "NWOG", cWkly, false)
+        if inGapCE
+            f_add((line.get_y1(nw1) + line.get_y1(nw2)) / 2.0, "NWOG 50%", cWkly, false)
+    if array.size(lvName) > 0
+        for k = 0 to array.size(lvName) - 1
+            if not array.get(lvPrim, k)
+                f_add(line.get_y1(array.get(lvLine, k)), array.get(lvName, k), array.get(lvCol, k), false)
+    if array.size(m15Lines) > 0
+        for k = 0 to array.size(m15Lines) - 1
+            f_endLine(array.get(m15Lines, k), xEnd)
+            f_add(line.get_y1(array.get(m15Lines, k)), array.get(m15Names, k), cM15, false)
+    if array.size(eqLines) > 0
+        for k = 0 to array.size(eqLines) - 1
+            f_endLine(array.get(eqLines, k), xEnd)
+            f_add(line.get_y1(array.get(eqLines, k)), array.get(eqNames, k), cM5eq, false)
+    f_endBox(drBox, xEnd)
+    if not na(rngPrem)
+        f_endBox(rngPrem, xEnd)
+        f_endBox(rngDisc, xEnd)
+        f_endLine(rngEq, xEnd)
+        if inShowDir
+            f_add(rngH, "DR H " + str.tostring(rngH, format.mintick), color.new(color.gray, 10), false)
+            f_add(rngL, "DR L " + str.tostring(rngL, format.mintick), color.new(color.gray, 10), false)
+            f_add(eqP, "EQ " + str.tostring(eqP, format.mintick) + (close > eqP ? " · Premium" : " · Discount"), color.new(#F0B90B, 10), false)
+    if inShowDir
+        f_add(dirLow, "last: " + lastAction + " → " + nextTarget, color.new(color.gray, 25), false)
+    // names closer than the tolerance share one label, so nothing prints on top of another
+    nR = array.size(rPx)
+    if nR > 0
+        bool[] used = array.new<bool>(nR, false)
+        for i = 0 to nR - 1
+            if not array.get(used, i)
+                p0  = array.get(rPx, i)
+                txt = array.get(rTx, i)
+                for j = 0 to nR - 1
+                    if j > i and not array.get(used, j) and math.abs(array.get(rPx, j) - p0) <= pad() * 2
+                        array.set(used, j, true)
+                        if not str.contains(txt, array.get(rTx, j))
+                            txt := txt + " · " + array.get(rTx, j)
+                array.push(rLab, label.new(xEnd, p0, txt, xloc = xloc.bar_index, style = label.style_label_left,
+                     color = color.new(color.black, 100), textcolor = array.get(rCol, i),
+                     size = array.get(rBig, i) ? size.small : size.tiny))
+
+// ══ Info box + Watermark ════════════════════════════════════════════════════
+var table info = na
+if barstate.islast and inBox
+    info := table.new(position.top_left, 1, 2, bgcolor = color.new(color.black, 25),
+         frame_width = 1, frame_color = color.new(color.gray, 50))
+    table.cell(info, 0, 0, "ICT Liquidity Map & PD Array Engine", text_color = color.white, text_size = size.tiny)
+    table.cell(info, 0, 1, "Liquidity Map — dealing range, ERL/IRL pools & validated PD arrays",
+         text_color = color.new(color.white, 35), text_size = size.tiny)
+var label wm = na
+wmLo = ta.lowest(low, 100)
+wmY  = wmLo - (ta.highest(high, 100) - wmLo) * 0.06
+if barstate.islast and inWm and na(wm)
+    wm := label.new(bar_index, low, "ARKAESYS Concepts\nICT Liquidity Map & PD Array Engine",
+         xloc = xloc.bar_index, style = label.style_none, textcolor = color.new(color.gray, 65), size = size.tiny)
+if not na(wm) and inWm
+    label.set_xy(wm, bar_index, wmY)
+if not na(wm) and not inWm
+    label.delete(wm), wm := na
+
+prevDay := dayStamp

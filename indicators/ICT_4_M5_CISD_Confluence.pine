@@ -1,0 +1,707 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════
+// ARKAESYS Concepts — Indicator 4 of 6
+// ICT M5 CISD Trigger & Confluence Engine  (v2)
+// Sweep → CISD → entry FVG / IFVG with stop, plus the facts that back it up:
+// EMA 9/15 · pivot SMT · SSMT / HSSMT per quarter (¹ US500 · ² US30 · ³ USDX)
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("ICT M5 CISD Trigger & Confluence Engine — ARKAESYS Concepts",
+     overlay = true, max_boxes_count = 200, max_lines_count = 300, max_labels_count = 400)
+
+NY = "America/New_York"
+
+// ── Settings ────────────────────────────────────────────────────────────────
+inMode      = input.string("After a sweep", "Show CISD", options = ["After a sweep", "Sweep or EMA continuation", "Every CISD"], group = "CISD", tooltip = "Sweep = PDH/PDL, Asia, London or the previous 90m quarter high/low taken before the CISD. Continuation = no sweep, but EMA 9/15 already point that way.")
+inWindow    = input.string("Any time", "Time window", options = ["Any time", "London", "London + NY AM"], group = "CISD", tooltip = "London = 01:30-04:30 NY. NY AM = 07:30-10:30 NY.")
+inSeriesMin = input.int(2, "Min candles in the series", minval = 1, maxval = 12, group = "CISD")
+inSwing     = input.int(10, "Extreme must be the high/low of the last (candles)", minval = 3, maxval = 50, group = "CISD")
+inExpire    = input.int(24, "CISD must come within (candles after the extreme)", minval = 2, maxval = 100, group = "CISD")
+inBufTicks  = input.int(0, "Body close buffer (ticks)", minval = 0, group = "CISD")
+inShowPend  = input.bool(true, "Show the price that would trigger the next CISD", group = "CISD")
+inShowMSS   = input.bool(false, "Show MSS level after a CISD", group = "CISD")
+inMSSLook   = input.int(20, "MSS lookback", minval = 5, group = "CISD")
+
+inFvgWait   = input.int(10, "Entry FVG must form within (candles after CISD)", minval = 1, maxval = 60, group = "Entry")
+inFillWait  = input.int(24, "Forget the entry if not touched within (candles)", minval = 1, maxval = 200, group = "Entry")
+inStopBuf   = input.int(2, "Stop buffer beyond the wick (ticks)", minval = 0, group = "Entry")
+
+inEmaF      = input.int(9, "EMA fast", inline = "ema", group = "EMA")
+inEmaS      = input.int(15, "EMA slow", inline = "ema", group = "EMA")
+inShowEmaLn = input.bool(true, "Show EMA fast/slow lines", group = "EMA")
+inShowStack = input.bool(false, "Show EMA stack 20/50/100/200", group = "EMA")
+
+inSMT       = input.bool(true, "Pivot SMT", group = "SMT")
+inSSMT      = input.bool(true, "SSMT (quarter highs/lows)", group = "SMT")
+inHSSMT     = input.bool(true, "HSSMT (quarter bodies)", group = "SMT")
+inHTypes    = input.string("A+B", "HSSMT types", options = ["A+B", "A only", "B only"], group = "SMT", tooltip = "A = both wicks swept, only the body diverges. B = no wick swept, only the body diverges.")
+inQLevel    = input.string("90m quarters", "Quarter level", options = ["90m quarters", "Daily sessions", "Weekly days", "All three"], group = "SMT")
+inHold      = input.int(2, "Divergence must hold (candles)", minval = 1, maxval = 20, group = "SMT")
+inSmtLook   = input.int(40, "Pivot SMT: max distance between pivots", minval = 5, group = "SMT")
+inSmtP      = input.int(5, "Pivot SMT: candles left and right", minval = 2, maxval = 20, group = "SMT")
+inSym1      = input.symbol("PEPPERSTONE:US500", "¹ US500", group = "SMT")
+inSym2      = input.symbol("PEPPERSTONE:US30", "² US30", group = "SMT")
+inSym3      = input.symbol("PEPPERSTONE:USDX", "³ USDX", group = "SMT")
+inInv3      = input.bool(true, "³ moves opposite to the chart (dollar index)", group = "SMT")
+inUse3      = input.bool(true, "Use ³ in SMT", group = "SMT")
+inW1        = input.float(1.0, "¹ weight", minval = 0, step = 0.25, group = "SMT")
+inW2        = input.float(1.0, "² weight", minval = 0, step = 0.25, group = "SMT")
+inW3        = input.float(0.5, "³ weight", minval = 0, step = 0.25, group = "SMT")
+inSmtThr    = input.float(1.5, "SMT alert threshold (weighted)", minval = 0, step = 0.25, group = "SMT")
+
+inPanel     = input.bool(true, "Show panel", group = "Display")
+inPos       = input.string("Bottom right", "Panel position", options = ["Top right", "Middle right", "Bottom right", "Bottom left"], group = "Display")
+inExt       = input.int(12, "Line length past the last candle (bars)", minval = 2, maxval = 100, group = "Display")
+inKeep      = input.int(12, "Past CISD labels to keep", minval = 0, maxval = 100, group = "Display")
+cBuy        = input.color(#089981, "Bullish", inline = "c", group = "Display")
+cSell       = input.color(#EF5350, "Bearish", inline = "c", group = "Display")
+cSmt        = input.color(#EC4899, "SMT", inline = "c", group = "Display")
+
+a1  = input.bool(true,  "Alert: CISD confirmed",              group = "Alerts")
+a2  = input.bool(true,  "Alert: CISD with SMT",               group = "Alerts")
+a3  = input.bool(false, "Alert: weighted SMT threshold",      group = "Alerts")
+a4  = input.bool(true,  "Alert: entry zone touched",          group = "Alerts")
+a5  = input.bool(false, "Alert: entry touched + EMA aligned", group = "Alerts")
+a6  = input.bool(false, "Alert: runner lost the slow EMA",    group = "Alerts")
+a7  = input.bool(true,  "Alert: SSMT",                        group = "Alerts")
+a8  = input.bool(true,  "Alert: HSSMT",                       group = "Alerts")
+a9  = input.bool(false, "Alert: SSMT/HSSMT cancelled",        group = "Alerts")
+a10 = input.bool(false, "Alert: MSS confirmed",               group = "Alerts")
+
+// ── NY time ─────────────────────────────────────────────────────────────────
+nyMin   = hour(time, NY) * 60 + minute(time, NY)
+m18     = (nyMin - 1080 + 1440) % 1440
+sess    = int(math.floor(m18 / 360.0))                 // 0 Asia · 1 London · 2 NY AM · 3 NY PM
+q90     = int(math.floor(m18 / 90.0))                  // 0..15 inside the trading day
+tdDow   = dayofweek(time + 6 * 3600000, NY)            // trading day starts 18:00 NY
+newSess = na(sess[1]) ? true : sess != sess[1]
+newTD   = newSess and sess == 0
+newQ90  = na(q90[1]) ? true : q90 != q90[1]
+qIn     = q90 % 4
+wkDay   = tdDow >= dayofweek.monday and tdDow <= dayofweek.thursday
+inLon   = sess == 1 and (qIn == 1 or qIn == 2)
+inNyam  = sess == 2 and (qIn == 1 or qIn == 2)
+winOpen = inLon or inNyam
+timeOk  = inWindow == "Any time" or inLon or (inWindow == "London + NY AM" and inNyam)
+
+f_px(p) => str.tostring(p, format.mintick)
+f_join(a, b) => a == "" ? b : a + " + " + b
+f_p2(n) => n < 10 ? "0" + str.tostring(n) : str.tostring(n)
+nyClock = f_p2(int(math.floor(nyMin / 60.0))) + ":" + f_p2(nyMin % 60)
+
+emF  = ta.ema(close, inEmaF)
+emS  = ta.ema(close, inEmaS)
+e20  = ta.ema(close, 20)
+e50  = ta.ema(close, 50)
+e100 = ta.ema(close, 100)
+e200 = ta.ema(close, 200)
+fanUp = emF > emS and emF > emF[1] and emS > emS[1]
+fanDn = emF < emS and emF < emF[1] and emS < emS[1]
+padV  = nz((ta.highest(high, 200) - ta.lowest(low, 200)) * 0.012, syminfo.mintick * 20)
+hiX   = ta.highest(high, inSwing)
+loX   = ta.lowest(low, inSwing)
+mssHi = ta.highest(high, inMSSLook)[1]
+mssLo = ta.lowest(low, inMSSLook)[1]
+
+// ── Liquidity taken on this candle ─────────────────────────────────────────
+var float tdH = na
+var float tdL = na
+var float pdH = na
+var float pdL = na
+var float rAH = na
+var float rAL = na
+var float asH = na
+var float asL = na
+var float rLH = na
+var float rLL = na
+var float loH = na
+var float loL = na
+var float rQH = na
+var float rQL = na
+var float pqH = na
+var float pqL = na
+if newTD
+    pdH := tdH
+    pdL := tdL
+    tdH := high
+    tdL := low
+    asH := na
+    asL := na
+    loH := na
+    loL := na
+else
+    tdH := math.max(nz(tdH, high), high)
+    tdL := math.min(nz(tdL, low), low)
+if newSess and sess == 1
+    asH := rAH
+    asL := rAL
+if newSess and sess == 2
+    loH := rLH
+    loL := rLL
+if sess == 0
+    rAH := newSess ? high : math.max(nz(rAH, high), high)
+    rAL := newSess ? low : math.min(nz(rAL, low), low)
+if sess == 1
+    rLH := newSess ? high : math.max(nz(rLH, high), high)
+    rLL := newSess ? low : math.min(nz(rLL, low), low)
+if newQ90
+    pqH := rQH
+    pqL := rQL
+    rQH := high
+    rQL := low
+else
+    rQH := math.max(nz(rQH, high), high)
+    rQL := math.min(nz(rQL, low), low)
+
+prevC = nz(close[1], open)
+f_lo(lv) => not na(lv) and low < lv and prevC >= lv
+f_hi(lv) => not na(lv) and high > lv and prevC <= lv
+string hitLo = ""
+string hitHi = ""
+if f_lo(asL)
+    hitLo := f_join(hitLo, "ASIA L")
+if f_lo(pdL)
+    hitLo := f_join(hitLo, "PDL")
+if f_lo(loL)
+    hitLo := f_join(hitLo, "LON L")
+if f_lo(pqL) and hitLo == ""
+    hitLo := "90m L"
+if f_hi(asH)
+    hitHi := f_join(hitHi, "ASIA H")
+if f_hi(pdH)
+    hitHi := f_join(hitHi, "PDH")
+if f_hi(loH)
+    hitHi := f_join(hitHi, "LON H")
+if f_hi(pqH) and hitHi == ""
+    hitHi := "90m H"
+
+// ══ SMT data ════════════════════════════════════════════════════════════════
+[l1h, l1l, l1c] = request.security(inSym1, timeframe.period, [high, low, close], ignore_invalid_symbol = true)
+[l2h, l2l, l2c] = request.security(inSym2, timeframe.period, [high, low, close], ignore_invalid_symbol = true)
+[r3h, r3l, r3c] = request.security(inSym3, timeframe.period, [high, low, close], ignore_invalid_symbol = true)
+// the dollar moves against indices: flipped upside down it can be compared like the others
+l3h = inInv3 ? -r3l : r3h
+l3l = inInv3 ? -r3h : r3l
+l3c = inInv3 ? -r3c : r3c
+
+f_h(s) => s == 0 ? high : s == 1 ? l1h : s == 2 ? l2h : l3h
+f_l(s) => s == 0 ? low : s == 1 ? l1l : s == 2 ? l2l : l3l
+f_c(s) => s == 0 ? close : s == 1 ? l1c : s == 2 ? l2c : l3c
+f_bit(m, i) => int(math.floor(m / math.pow(2, i))) % 2 == 1
+f_sup(m) => (f_bit(m, 0) ? "¹" : "") + (f_bit(m, 1) ? "²" : "") + (f_bit(m, 2) ? "³" : "")
+f_or(a, b) => (f_bit(a, 0) or f_bit(b, 0) ? 1 : 0) + (f_bit(a, 1) or f_bit(b, 1) ? 2 : 0) + (f_bit(a, 2) or f_bit(b, 2) ? 4 : 0)
+f_wt(m) => (f_bit(m, 0) ? inW1 : 0.0) + (f_bit(m, 1) ? inW2 : 0.0) + (f_bit(m, 2) ? inW3 : 0.0)
+
+// ── SSMT / HSSMT: this quarter's extremes against the previous quarter's ───
+// clocks 0 = 90m · 1 = sessions · 2 = weekdays (Mon-Thu, Friday stays outside)
+// series 0 = chart · 1..3 = references · index = clock * 4 + series
+var float[] cH = array.new<float>(12, na)
+var float[] cL = array.new<float>(12, na)
+var float[] cCH = array.new<float>(12, na)
+var float[] cCL = array.new<float>(12, na)
+var float[] pH = array.new<float>(12, na)
+var float[] pL = array.new<float>(12, na)
+var float[] pCH = array.new<float>(12, na)
+var float[] pCL = array.new<float>(12, na)
+// flag state, index = clock * 4 + type * 2 + side (type 0 SSMT · 1 HSSMT, side 0 bull · 1 bear)
+var int[]   kHold = array.new<int>(12, 0)
+var bool[]  kOn   = array.new<bool>(12, false)
+var int[]   kMask = array.new<int>(12, 0)
+var bool[]  kLock = array.new<bool>(12, false)
+var label[] kLab  = array.new<label>(12, na)
+var label[] oldK  = array.new<label>()
+// latest quarter divergence per side, read by the CISD engine
+var int[]    lastMask = array.new<int>(2, 0)
+var int[]    lastBar  = array.new<int>(2, -9999)
+var int[]    lastKey  = array.new<int>(2, -1)
+var string[] lastTxt  = array.new<string>(2, "")
+
+for c = 0 to 2
+    active = c == 0 ? inQLevel == "90m quarters" or inQLevel == "All three" : c == 1 ? inQLevel == "Daily sessions" or inQLevel == "All three" : (inQLevel == "Weekly days" or inQLevel == "All three") and wkDay
+    if active
+        bnd = c == 0 ? newQ90 : c == 1 ? newSess : newTD
+        qNo = c == 0 ? qIn + 1 : c == 1 ? sess + 1 : tdDow - 1
+        for s = 0 to 3
+            x = c * 4 + s
+            if bnd
+                array.set(pH, x, array.get(cH, x))
+                array.set(pL, x, array.get(cL, x))
+                array.set(pCH, x, array.get(cCH, x))
+                array.set(pCL, x, array.get(cCL, x))
+                array.set(cH, x, na)
+                array.set(cL, x, na)
+                array.set(cCH, x, na)
+                array.set(cCL, x, na)
+            array.set(cH, x, math.max(nz(array.get(cH, x), f_h(s)), f_h(s)))
+            array.set(cL, x, math.min(nz(array.get(cL, x), f_l(s)), f_l(s)))
+            array.set(cCH, x, math.max(nz(array.get(cCH, x), f_c(s)), f_c(s)))
+            array.set(cCL, x, math.min(nz(array.get(cCL, x), f_c(s)), f_c(s)))
+        b0 = c * 4
+        for t = 0 to 1
+            for sd = 0 to 1
+                k = b0 + t * 2 + sd
+                if bnd
+                    // new quarter: unconfirmed flags go, flags that led to a CISD stay on the chart
+                    if not na(array.get(kLab, k))
+                        if array.get(kLock, k)
+                            array.push(oldK, array.get(kLab, k))
+                            if array.size(oldK) > inKeep
+                                label.delete(array.shift(oldK))
+                        else
+                            label.delete(array.get(kLab, k))
+                    array.set(kLab, k, na)
+                    array.set(kHold, k, 0)
+                    array.set(kOn, k, false)
+                    array.set(kMask, k, 0)
+                    array.set(kLock, k, false)
+                on = t == 0 ? inSSMT : inHSSMT
+                if on and not na(array.get(pL, b0)) and not array.get(kLock, k)
+                    leadW = sd == 0 ? array.get(cL, b0) < array.get(pL, b0) : array.get(cH, b0) > array.get(pH, b0)
+                    leadB = sd == 0 ? array.get(cCL, b0) < array.get(pCL, b0) : array.get(cCH, b0) > array.get(pCH, b0)
+                    int m = 0
+                    bool typA = false
+                    for i = 1 to 3
+                        x = b0 + i
+                        if not na(array.get(pL, x)) and not na(array.get(cL, x)) and (i < 3 or inUse3)
+                            refW = sd == 0 ? array.get(cL, x) < array.get(pL, x) : array.get(cH, x) > array.get(pH, x)
+                            refB = sd == 0 ? array.get(cCL, x) < array.get(pCL, x) : array.get(cCH, x) > array.get(pCH, x)
+                            bool dv = false
+                            if t == 0
+                                dv := leadW != refW
+                            else
+                                isA = leadW and refW and inHTypes != "B only"
+                                isB = not leadW and not refW and inHTypes != "A only"
+                                dv := leadB and not refB and (isA or isB)
+                                typA := typA or (dv and isA)
+                            if dv
+                                m += i == 1 ? 1 : i == 2 ? 2 : 4
+                    array.set(kHold, k, m > 0 ? array.get(kHold, k) + 1 : 0)
+                    qName = (c == 0 ? "" : c == 1 ? "session " : "week ") + "Q" + str.tostring(qNo == 1 ? 4 : qNo - 1) + "→Q" + str.tostring(qNo)
+                    txt = (t == 0 ? "SSMT " : "HSSMT ") + (sd == 0 ? "▲ " : "▼ ") + f_sup(m) + " · " + qName + (t == 1 ? (typA ? " (A)" : " (B)") : "")
+                    if array.get(kOn, k)
+                        if m == 0
+                            // the others followed: no divergence any more
+                            label.delete(array.get(kLab, k))
+                            array.set(kLab, k, na)
+                            array.set(kOn, k, false)
+                            if array.get(lastKey, sd) == k
+                                array.set(lastMask, sd, 0)
+                                array.set(lastTxt, sd, "")
+                            if a9
+                                alert((t == 0 ? "SSMT " : "HSSMT ") + (sd == 0 ? "bull" : "bear") + " cancelled: the others followed", alert.freq_once_per_bar_close)
+                        else if m != array.get(kMask, k)
+                            label.set_text(array.get(kLab, k), txt)
+                            if array.get(lastKey, sd) == k
+                                array.set(lastMask, sd, m)
+                                array.set(lastTxt, sd, (t == 0 ? "SSMT " : "HSSMT ") + f_sup(m))
+                    else if array.get(kHold, k) >= inHold
+                        array.set(kOn, k, true)
+                        array.set(kLab, k, label.new(bar_index, sd == 0 ? low - padV * (1 + t) : high + padV * (1 + t), txt, xloc = xloc.bar_index,
+                             style = label.style_label_center, color = color.new(#131722, 5), textcolor = cSmt, size = size.tiny))
+                        array.set(lastMask, sd, m)
+                        array.set(lastBar, sd, bar_index)
+                        array.set(lastKey, sd, k)
+                        array.set(lastTxt, sd, (t == 0 ? "SSMT " : "HSSMT ") + f_sup(m))
+                        if t == 0 ? a7 : a8
+                            alert(txt + " — " + nyClock + " NY", alert.freq_once_per_bar_close)
+                    array.set(kMask, k, m)
+
+// ── Pivot SMT: chart makes a new low/high, a reference does not ────────────
+// each reference is read around the SAME candles as the chart pivot
+off = math.max(inSmtP - 2, 0)
+s1L = ta.lowest(l1l, 5)[off]
+s2L = ta.lowest(l2l, 5)[off]
+s3L = ta.lowest(l3l, 5)[off]
+s1H = ta.highest(l1h, 5)[off]
+s2H = ta.highest(l2h, 5)[off]
+s3H = ta.highest(l3h, 5)[off]
+pvL = ta.pivotlow(low, inSmtP, inSmtP)
+pvH = ta.pivothigh(high, inSmtP, inSmtP)
+var float[] ppPx  = array.new<float>(2, na)      // previous chart pivot, side 0 low · 1 high
+var int[]   ppBar = array.new<int>(2, -9999)
+var float[] ppRef = array.new<float>(6, na)      // references at that pivot, side * 3 + i
+var int[]   pvMask = array.new<int>(2, 0)
+var int[]   pvBar  = array.new<int>(2, -9999)
+bool[] pvNew = array.new<bool>(2, false)
+if inSMT
+    for sd = 0 to 1
+        // a reference closing through its own pivot kills the divergence
+        if array.get(pvMask, sd) > 0
+            int m = 0
+            for i = 0 to 2
+                if f_bit(array.get(pvMask, sd), i)
+                    rf = array.get(ppRef, sd * 3 + i)
+                    if sd == 0 ? f_c(i + 1) >= rf : f_c(i + 1) <= rf
+                        m += i == 0 ? 1 : i == 1 ? 2 : 4
+            array.set(pvMask, sd, m)
+        pv = sd == 0 ? pvL : pvH
+        if not na(pv)
+            float r1 = sd == 0 ? s1L : s1H
+            float r2 = sd == 0 ? s2L : s2H
+            float r3 = sd == 0 ? s3L : s3H
+            pb = bar_index - inSmtP
+            int m = 0
+            old = array.get(ppPx, sd)
+            if not na(old) and pb - array.get(ppBar, sd) <= inSmtLook and (sd == 0 ? pv < old : pv > old)
+                o1 = array.get(ppRef, sd * 3)
+                o2 = array.get(ppRef, sd * 3 + 1)
+                o3 = array.get(ppRef, sd * 3 + 2)
+                m += not na(o1) and (sd == 0 ? r1 > o1 : r1 < o1) ? 1 : 0
+                m += not na(o2) and (sd == 0 ? r2 > o2 : r2 < o2) ? 2 : 0
+                m += inUse3 and not na(o3) and (sd == 0 ? r3 > o3 : r3 < o3) ? 4 : 0
+            array.set(pvMask, sd, m)
+            array.set(pvBar, sd, pb)
+            array.set(pvNew, sd, m > 0)
+            array.set(ppPx, sd, pv)
+            array.set(ppBar, sd, pb)
+            array.set(ppRef, sd * 3, r1)
+            array.set(ppRef, sd * 3 + 1, r2)
+            array.set(ppRef, sd * 3 + 2, r3)
+
+// ══ CISD engine: side 0 = bullish (from a low) · side 1 = bearish ═══════════
+var int   run = 0                   // + up-close run · − down-close run
+var int   dnLen = 0
+var int   upLen = 0
+var float dnOpen = na
+var float upOpen = na
+if close < open
+    run := run < 0 ? run - 1 : -1
+    if run == -1
+        dnOpen := open
+    dnLen := -run
+else if close > open
+    run := run > 0 ? run + 1 : 1
+    if run == 1
+        upOpen := open
+    upLen := run
+
+var bool[]   aOn  = array.new<bool>(2, false)
+var float[]  aExt = array.new<float>(2, na)
+var int[]    aBar = array.new<int>(2, -9999)
+var float[]  aLvl = array.new<float>(2, na)
+var int[]    aLen = array.new<int>(2, 0)
+var string[] aSw  = array.new<string>(2, "")
+var int[]    aSwB = array.new<int>(2, -9999)
+
+int    fire = 0                     // +1 / −1 when a CISD confirms on this candle
+float  fExt = na
+int    fExtBar = na
+string fSw = ""
+for sd = 0 to 1
+    ext = sd == 0 ? low : high
+    isX = sd == 0 ? low <= loX : high >= hiX
+    hit = sd == 0 ? hitLo : hitHi
+    if array.get(aOn, sd) and bar_index - array.get(aBar, sd) > inExpire
+        array.set(aOn, sd, false)
+    if isX and not (array.get(aOn, sd) and (sd == 0 ? ext > array.get(aExt, sd) : ext < array.get(aExt, sd)))
+        if not array.get(aOn, sd) or bar_index - array.get(aSwB, sd) > 12
+            array.set(aSw, sd, "")
+        array.set(aOn, sd, true)
+        array.set(aExt, sd, ext)
+        array.set(aBar, sd, bar_index)
+        array.set(aLvl, sd, sd == 0 ? dnOpen : upOpen)      // open of the run that made the extreme
+        array.set(aLen, sd, sd == 0 ? dnLen : upLen)
+    if hit != ""
+        array.set(aSw, sd, str.contains(array.get(aSw, sd), hit) ? array.get(aSw, sd) : f_join(array.get(aSw, sd), hit))
+        array.set(aSwB, sd, bar_index)
+    lv = array.get(aLvl, sd)
+    buf = inBufTicks * syminfo.mintick
+    if array.get(aOn, sd) and not na(lv) and array.get(aLen, sd) >= inSeriesMin
+        if sd == 0 ? close > lv + buf and close > open : close < lv - buf and close < open
+            array.set(aOn, sd, false)
+            sw = array.get(aSw, sd)
+            cont = sd == 0 ? fanUp : fanDn
+            if timeOk and (sw != "" or inMode == "Every CISD" or (inMode == "Sweep or EMA continuation" and cont))
+                fire := sd == 0 ? 1 : -1
+                fExt := array.get(aExt, sd)
+                fExtBar := array.get(aBar, sd)
+                fSw := sw
+            array.set(aSw, sd, "")
+
+// ── Chart FVGs ─────────────────────────────────────────────────────────────
+var float fuT = na
+var float fuB = na
+var int   fuBar = -9999
+var float fdT = na
+var float fdB = na
+var int   fdBar = -9999
+if low > high[2]
+    fuT := low
+    fuB := high[2]
+    fuBar := bar_index
+if high < low[2]
+    fdT := low[2]
+    fdB := high
+    fdBar := bar_index
+
+// ══ Setup: one at a time, a new CISD replaces the old one ═══════════════════
+// 0 none · 1 CISD, waiting for an entry zone · 2 zone waiting for a touch · 3 touched
+var int    su = 0
+var int    sDir = 0
+var int    sBar = na
+var int    sExtB = na
+var float  sLvl = na
+var float  sStop = na
+var float  sEnt = na
+var int    sEntBar = na
+var string sSw = ""
+var string sSmt = ""
+var int    sMask = 0
+var bool   sEma = false
+var bool   sWin = false
+var string sTime = ""
+var bool   runOn = false
+var string note = "—"
+var float  mssLv = na
+var label  sLab = na
+var line   lCis = na
+var line   lStop = na
+var line   lEnt = na
+var line   lMss = na
+var box    bEnt = na
+var label  tStop = na
+var label  tEnt = na
+var label  tMss = na
+var label[] oldS = array.new<label>()
+
+f_facts(sw, smt, ema, win) =>
+    string t = sw != "" ? "swept " + sw : "no sweep"
+    t := smt != "" ? t + "\n" + smt : t
+    t := t + "\nEMA " + (ema ? "aligned" : "not aligned") + (win ? " · in window" : "")
+    t
+f_right(y, txt, col) =>
+    label.new(bar_index + inExt, y, txt, xloc = xloc.bar_index, style = label.style_label_left,
+         color = color.new(color.black, 100), textcolor = col, size = size.small)
+
+bool drop = false
+bool smtLate = false
+if fire != 0
+    // clear the drawings of the setup being replaced
+    if su > 0
+        line.delete(lCis)
+        line.delete(lStop)
+        line.delete(lEnt)
+        line.delete(lMss)
+        box.delete(bEnt)
+        label.delete(tStop)
+        label.delete(tEnt)
+        label.delete(tMss)
+        lEnt := na
+        lMss := na
+        bEnt := na
+        tEnt := na
+        tMss := na
+        note := "replaced by a new CISD"
+    sd = fire == 1 ? 0 : 1
+    su := 1
+    sDir := fire
+    sBar := bar_index
+    sExtB := fExtBar
+    sLvl := array.get(aLvl, sd)
+    sStop := fExt - fire * inStopBuf * syminfo.mintick
+    sEnt := na
+    sEntBar := na
+    sSw := fSw
+    sEma := fire == 1 ? fanUp : fanDn
+    sWin := winOpen
+    sTime := nyClock
+    runOn := false
+    // SMT on the same side: quarter flag from the last 18 candles, pivot SMT at this extreme
+    sSmt := ""
+    sMask := 0
+    if array.get(lastMask, sd) > 0 and bar_index - array.get(lastBar, sd) <= 18
+        sMask := array.get(lastMask, sd)
+        sSmt := array.get(lastTxt, sd)
+        lk = array.get(lastKey, sd)
+        if array.get(kOn, lk)
+            array.set(kLock, lk, true)
+    if array.get(pvMask, sd) > 0 and math.abs(array.get(pvBar, sd) - fExtBar) <= 3
+        sSmt := f_join(sSmt, "SMT " + f_sup(array.get(pvMask, sd)))
+        sMask := f_or(sMask, array.get(pvMask, sd))
+    col = fire == 1 ? cBuy : cSell
+    sLab := label.new(fExtBar, fire == 1 ? fExt - padV * 0.4 : fExt + padV * 0.4, "CISD " + (fire == 1 ? "▲ " : "▼ ") + nyClock + "\n" + f_facts(sSw, sSmt, sEma, sWin),
+         xloc = xloc.bar_index, style = fire == 1 ? label.style_label_up : label.style_label_down,
+         color = color.new(col, 25), textcolor = color.white, size = size.tiny)
+    array.push(oldS, sLab)
+    if array.size(oldS) > inKeep + 1
+        label.delete(array.shift(oldS))
+    lCis := line.new(fExtBar, sLvl, bar_index, sLvl, xloc = xloc.bar_index, color = col, width = 2, style = line.style_dashed)
+    lStop := line.new(fExtBar, sStop, bar_index + inExt, sStop, xloc = xloc.bar_index, color = cSell, width = 1)
+    tStop := f_right(sStop, "stop " + f_px(sStop), cSell)
+    mssLv := inShowMSS ? (fire == 1 ? mssHi : mssLo) : na
+    if not na(mssLv)
+        lMss := line.new(bar_index, mssLv, bar_index + inExt, mssLv, xloc = xloc.bar_index, color = color.new(col, 30), width = 1)
+        tMss := f_right(mssLv, "MSS", color.new(col, 30))
+    if a1
+        alert("CISD " + (fire == 1 ? "bull" : "bear") + " @ " + f_px(close) + (sSw != "" ? ", swept " + sSw : "") + (sEma ? ", EMA aligned" : "") + " — " + nyClock + " NY", alert.freq_once_per_bar_close)
+    if a2 and sSmt != ""
+        alert("CISD " + (fire == 1 ? "bull" : "bear") + " with " + sSmt + " — " + nyClock + " NY", alert.freq_once_per_bar_close)
+else if su > 0
+    // a pivot is only known a few candles later: attach it if it belongs to this extreme
+    sd = sDir == 1 ? 0 : 1
+    if array.get(pvNew, sd) and math.abs(array.get(pvBar, sd) - sExtB) <= 3
+        smtLate := true
+        tag = "SMT " + f_sup(array.get(pvMask, sd))
+        sSmt := f_join(sSmt, tag)
+        sMask := f_or(sMask, array.get(pvMask, sd))
+        label.set_text(sLab, "CISD " + (sDir == 1 ? "▲ " : "▼ ") + sTime + "\n" + f_facts(sSw, sSmt, sEma, sWin))
+        if a2
+            alert("CISD " + (sDir == 1 ? "bull" : "bear") + " now has " + tag, alert.freq_once_per_bar_close)
+if a3 and (fire != 0 or smtLate) and sMask > 0 and f_wt(sMask) >= inSmtThr
+    alert("SMT weight " + str.tostring(f_wt(sMask), "#.##") + " (" + f_sup(sMask) + ") behind the CISD", alert.freq_once_per_bar_close)
+
+// stop broken = setup is over
+if su > 0 and bar_index > sBar and (sDir == 1 ? low <= sStop : high >= sStop)
+    drop := true
+    note := su == 3 ? "stop hit" : "stop level broken before entry"
+
+// zone already waiting: touch or timeout (checked before a new zone is made)
+if su == 2 and not drop
+    if sDir == 1 ? low <= sEnt : high >= sEnt
+        su := 3
+        runOn := false
+        label.set_text(tEnt, "entry " + f_px(sEnt) + " (touched)")
+        if a4
+            alert("Entry zone touched @ " + f_px(sEnt) + " (CISD " + (sDir == 1 ? "bull" : "bear") + ")", alert.freq_once_per_bar_close)
+        if a5 and (sDir == 1 ? emF > emS : emF < emS)
+            alert("Entry zone touched with EMA aligned", alert.freq_once_per_bar_close)
+    else if bar_index - sEntBar > inFillWait
+        drop := true
+        note := "entry not touched in time"
+// find the entry zone: FVG of the reversal leg, or an opposite FVG the leg closed through
+if su == 1 and not drop
+    float zT = na
+    float zB = na
+    string zN = ""
+    int zX = na
+    if sDir == 1
+        if fuBar > sExtB and close > fuT
+            zT := fuT
+            zB := fuB
+            zX := fuBar
+            zN := "entry FVG"
+        else if fdBar > sExtB - 12 and fdBar < bar_index and close > fdT
+            zT := fdT
+            zB := fdB
+            zX := fdBar
+            zN := "entry IFVG"
+    else
+        if fdBar > sExtB and close < fdB
+            zT := fdT
+            zB := fdB
+            zX := fdBar
+            zN := "entry FVG"
+        else if fuBar > sExtB - 12 and fuBar < bar_index and close < fuB
+            zT := fuT
+            zB := fuB
+            zX := fuBar
+            zN := "entry IFVG"
+    if zN != ""
+        su := 2
+        sEntBar := bar_index
+        sEnt := sDir == 1 ? zT : zB
+        col = sDir == 1 ? cBuy : cSell
+        bEnt := box.new(zX - 2, zT, bar_index + inExt, zB, xloc = xloc.bar_index, border_color = color.new(col, 45),
+             bgcolor = color.new(col, 85), text = zN, text_color = color.new(col, 0), text_size = size.tiny, text_halign = text.align_left)
+        lEnt := line.new(bar_index, sEnt, bar_index + inExt, sEnt, xloc = xloc.bar_index, color = color.gray, width = 1)
+        tEnt := f_right(sEnt, "entry " + f_px(sEnt), color.gray)
+        label.set_text(tStop, "stop " + f_px(sStop) + " · " + str.tostring(math.abs(sEnt - sStop), "0.0") + " pts")
+    else if bar_index - sBar > inFvgWait
+        drop := true
+        note := "CISD without an entry FVG"
+
+// runner: once price is on the right side of the slow EMA, the first close back through it
+if su == 3 and not drop
+    good = sDir == 1 ? close > emS : close < emS
+    if good
+        runOn := true
+    else if runOn
+        drop := true
+        note := "runner closed back through EMA " + str.tostring(inEmaS)
+        if a6
+            alert("Runner: close back through EMA " + str.tostring(inEmaS), alert.freq_once_per_bar_close)
+
+// MSS
+if su > 0 and not na(mssLv) and (sDir == 1 ? close > mssLv : close < mssLv)
+    line.set_x2(lMss, bar_index)
+    label.delete(tMss)
+    tMss := na
+    mssLv := na
+    if a10
+        alert("MSS " + (sDir == 1 ? "bull" : "bear") + " confirmed @ " + f_px(close), alert.freq_once_per_bar_close)
+
+if drop
+    line.delete(lStop)
+    line.delete(lEnt)
+    line.delete(lMss)
+    line.delete(lCis)
+    box.delete(bEnt)
+    label.delete(tStop)
+    label.delete(tEnt)
+    label.delete(tMss)
+    lStop := na
+    lEnt := na
+    lMss := na
+    lCis := na
+    bEnt := na
+    tStop := na
+    tEnt := na
+    tMss := na
+    mssLv := na
+    su := 0
+    sDir := 0
+else if su > 0
+    xE = bar_index + inExt
+    line.set_x2(lStop, xE)
+    label.set_x(tStop, xE)
+    if su >= 2
+        line.set_x2(lEnt, xE)
+        label.set_x(tEnt, xE)
+        box.set_right(bEnt, xE)
+    if not na(mssLv)
+        line.set_x2(lMss, xE)
+        label.set_x(tMss, xE)
+
+// ══ Next trigger prices + panel ═════════════════════════════════════════════
+var line[]  pLin = array.new<line>()
+var label[] pLab = array.new<label>()
+f_ready(sd) => array.get(aOn, sd) and not na(array.get(aLvl, sd)) and array.get(aLen, sd) >= inSeriesMin and (array.get(aSw, sd) != "" or inMode != "After a sweep")
+if barstate.islast and inShowPend
+    while array.size(pLin) > 0
+        line.delete(array.pop(pLin))
+    while array.size(pLab) > 0
+        label.delete(array.pop(pLab))
+    for sd = 0 to 1
+        if f_ready(sd)
+            col = color.new(sd == 0 ? cBuy : cSell, 35)
+            lv = array.get(aLvl, sd)
+            array.push(pLin, line.new(array.get(aBar, sd), lv, bar_index + inExt, lv, xloc = xloc.bar_index, color = col, width = 1, style = line.style_dotted))
+            array.push(pLab, f_right(lv, "CISD " + (sd == 0 ? "▲ above " : "▼ below ") + f_px(lv), col))
+
+pPos = switch inPos
+    "Top right"    => position.top_right
+    "Middle right" => position.middle_right
+    "Bottom left"  => position.bottom_left
+    => position.bottom_right
+var table pan = table.new(pPos, 2, 7, bgcolor = color.new(#131722, 10), frame_width = 1, frame_color = color.new(color.gray, 60))
+f_row(r, k, v, col) =>
+    table.cell(pan, 0, r, k, text_color = color.new(color.gray, 10), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(pan, 1, r, v, text_color = col, text_size = size.tiny, text_halign = text.align_left)
+if barstate.islast and inPanel
+    string nxt = f_ready(0) ? "▲ close above " + f_px(array.get(aLvl, 0)) : ""
+    if f_ready(1)
+        nxt := nxt == "" ? "▼ close below " + f_px(array.get(aLvl, 1)) : nxt + " · ▼ below " + f_px(array.get(aLvl, 1))
+    nConf = (sSw != "" ? 1 : 0) + (sSmt != "" ? 1 : 0) + (sEma ? 1 : 0) + (sWin ? 1 : 0)
+    f_row(0, "CISD", su == 0 ? "no live setup" : (sDir == 1 ? "▲ bullish " : "▼ bearish ") + sTime + " NY", su == 0 ? color.white : sDir == 1 ? cBuy : cSell)
+    f_row(1, "Backed by", su == 0 ? "—" : str.tostring(nConf) + "/4: " + (sSw != "" ? "sweep " + sSw : "no sweep") + " · " + (sSmt != "" ? sSmt : "no SMT") + " · EMA " + (sEma ? "yes" : "no") + " · window " + (sWin ? "yes" : "no"), color.white)
+    f_row(2, "Entry", su == 0 ? "—" : su == 1 ? "waiting for an FVG" : f_px(sEnt) + " · stop " + f_px(sStop) + " · " + str.tostring(math.abs(sEnt - sStop), "0.0") + " pts", color.white)
+    f_row(3, "Status", su == 0 ? "—" : su == 1 ? "CISD confirmed" : su == 2 ? "waiting for the touch" : runOn ? "touched, EMA " + str.tostring(inEmaS) + " holding" : "touched", color.white)
+    f_row(4, "Next CISD", nxt == "" ? (inMode == "After a sweep" ? "needs a sweep first" : "needs a new high or low") : nxt, color.white)
+    f_row(5, "EMA now", fanUp ? "pointing up" : fanDn ? "pointing down" : "mixed", fanUp ? cBuy : fanDn ? cSell : color.white)
+    f_row(6, "Last", note, color.white)
+
+plot(inShowEmaLn ? emF : na, "EMA fast", color = color.new(#F0B90B, 0), linewidth = 1)
+plot(inShowEmaLn ? emS : na, "EMA slow", color = color.new(#60A5FA, 0), linewidth = 2)
+plot(inShowStack ? e20 : na, "EMA 20", color = color.new(color.gray, 20), linewidth = 1)
+plot(inShowStack ? e50 : na, "EMA 50", color = color.new(color.gray, 35), linewidth = 1)
+plot(inShowStack ? e100 : na, "EMA 100", color = color.new(color.gray, 50), linewidth = 1)
+plot(inShowStack ? e200 : na, "EMA 200", color = color.new(color.gray, 65), linewidth = 1)

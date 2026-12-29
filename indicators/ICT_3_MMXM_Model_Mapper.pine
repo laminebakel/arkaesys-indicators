@@ -1,0 +1,581 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════
+// ARKAESYS Concepts — Indicator 3 of 6
+// ICT MMXM Model Mapper — MMBM / MMSM  (v2)
+// One live model at a time, from consolidation to result:
+//   1 consolidation → 2 leg out + shelves → 3 SMR (liquidity sweep + CISD)
+//   → 4 entry FVG with stop / target / R → 5 trade → result
+// The panel says which stage we are in, what must happen next, what kills the
+// model, and how past models on the loaded chart ended.
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("ICT MMXM Model Mapper — MMBM / MMSM — ARKAESYS Concepts",
+     overlay = true, max_boxes_count = 300, max_lines_count = 400, max_labels_count = 400)
+
+NY = "America/New_York"
+
+// ── Settings ────────────────────────────────────────────────────────────────
+inOCMin   = input.int(18, "Consolidation: min candles", minval = 4, maxval = 100, group = "1 Consolidation", tooltip = "18 candles on 5m = one 90-minute quarter.")
+inOCMaxH  = input.float(20, "Consolidation: max height (% of ADR)", minval = 2, maxval = 60, step = 1, group = "1 Consolidation")
+inLife    = input.int(200, "Forget the consolidation after (candles)", minval = 20, maxval = 1000, group = "1 Consolidation")
+
+inShelf   = input.bool(true, "Show shelves and curve", group = "2 Leg out")
+inShBars  = input.int(6, "Shelf: candles", minval = 3, maxval = 30, group = "2 Leg out")
+inShMaxH  = input.float(8, "Shelf: max height (% of ADR)", minval = 1, maxval = 40, step = 1, group = "2 Leg out")
+
+inWindow  = input.string("London", "Time window", options = ["London", "London + NY AM", "Any time"], group = "3 SMR", tooltip = "London = 01:30-04:30 NY (London Q2+Q3). NY AM = 07:30-10:30 NY (its Q2+Q3). Checked when the CISD candle prints.")
+inDays    = input.bool(true, "Tuesday to Thursday only", group = "3 SMR")
+inVariant = input.string("Both", "Day type", options = ["Both", "AMDX only", "XAMD only"], group = "3 SMR")
+inNeedPoi = input.bool(false, "Require a 1H/4H FVG (A grade only)", group = "3 SMR")
+inCisdWin = input.int(12, "CISD must come within (candles after the sweep extreme)", minval = 2, maxval = 60, group = "3 SMR")
+
+inMinR    = input.float(4.0, "Minimum R to target", minval = 0.5, step = 0.5, group = "4 Plan")
+inTarget  = input.string("Far side of consolidation", "Target", options = ["Far side of consolidation", "Near side of consolidation"], group = "4 Plan")
+inCapR    = input.float(5.0, "Take profit at most at (R, 0 = full target)", minval = 0, step = 0.5, group = "4 Plan")
+inStopBuf = input.int(2, "Stop buffer beyond the sweep wick (ticks)", minval = 0, group = "4 Plan")
+inMaxStop = input.float(0, "Max stop size (points, 0 = off)", minval = 0, step = 5, group = "4 Plan")
+inFvgWin  = input.int(10, "Entry FVG must form within (candles after CISD)", minval = 1, maxval = 60, group = "4 Plan")
+inFillWin = input.int(24, "Cancel if not filled within (candles)", minval = 1, maxval = 200, group = "4 Plan")
+
+inClsLow  = input.float(80,  "AMDX: Asia range below (% of average)", minval = 10, maxval = 100, group = "Day type (same as #1)")
+inClsHigh = input.float(120, "XAMD: Asia range above (% of average)", minval = 100, maxval = 300, group = "Day type (same as #1)")
+
+inPanel   = input.bool(true, "Show panel", group = "Display")
+inPos     = input.string("Top right", "Panel position", options = ["Top right", "Middle right", "Bottom right", "Bottom left"], group = "Display")
+inExt     = input.int(12, "Line length past the last candle (bars)", minval = 2, maxval = 100, group = "Display")
+a1 = input.bool(true, "Alert: SMR confirmed",         group = "Alerts")
+a2 = input.bool(true, "Alert: entry plan ready",      group = "Alerts")
+a3 = input.bool(true, "Alert: entry filled",          group = "Alerts")
+a4 = input.bool(true, "Alert: target or stop hit",    group = "Alerts")
+a5 = input.bool(false, "Alert: plan cancelled",       group = "Alerts")
+
+cBuy  = #089981
+cSell = #EF5350
+cOC   = #F0B90B
+cShf  = #60A5FA
+
+// ── NY time ─────────────────────────────────────────────────────────────────
+nyMin   = hour(time, NY) * 60 + minute(time, NY)
+nyDow   = dayofweek(time, NY)
+m18     = (nyMin - 1080 + 1440) % 1440
+sess    = int(math.floor(m18 / 360.0))                 // 0 Asia · 1 London · 2 NY AM · 3 NY PM
+qtr     = int(math.floor((m18 % 360) / 90.0)) + 1
+newSess = na(sess[1]) ? true : sess != sess[1]
+newTD   = newSess and sess == 0                        // trading day starts 18:00 NY
+inLon   = sess == 1 and (qtr == 2 or qtr == 3)
+inNyam  = sess == 2 and (qtr == 2 or qtr == 3)
+timeOk  = inWindow == "Any time" or inLon or (inWindow == "London + NY AM" and inNyam)
+dayOk   = not inDays or nyDow == dayofweek.tuesday or nyDow == dayofweek.wednesday or nyDow == dayofweek.thursday
+
+f_px(p) => str.tostring(p, format.mintick)
+f_join(a, b) => a == "" ? b : a + " + " + b
+
+// ── Liquidity: PDH/PDL · Asia H/L · London H/L + ADR ───────────────────────
+var float tdH = na
+var float tdL = na
+var float pdH = na
+var float pdL = na
+var float runAH = na
+var float runAL = na
+var float asH = na        // finished Asia only
+var float asL = na
+var float runLH = na
+var float runLL = na
+var float loH = na        // finished London only
+var float loL = na
+var float[] dayR  = array.new<float>()
+var float[] asiaR = array.new<float>()
+var float adr = na
+var string dayType = "Asia still forming"
+
+if newTD
+    if not na(tdH)
+        pdH := tdH
+        pdL := tdL
+        array.push(dayR, tdH - tdL)
+        if array.size(dayR) > 5
+            array.shift(dayR)
+        adr := array.avg(dayR)
+    tdH := high
+    tdL := low
+    asH := na
+    asL := na
+    loH := na
+    loL := na
+    runAH := high
+    runAL := low
+    dayType := "Asia still forming"
+else
+    tdH := math.max(nz(tdH, high), high)
+    tdL := math.min(nz(tdL, low), low)
+    if sess == 0
+        runAH := math.max(nz(runAH, high), high)
+        runAL := math.min(nz(runAL, low), low)
+
+if newSess and sess == 1 and not na(runAH)
+    asH := runAH
+    asL := runAL
+    rngA = asH - asL
+    float avgA = array.size(asiaR) < 3 ? na : array.avg(asiaR)
+    dayType := na(avgA) ? "not enough history" : rngA < inClsLow / 100.0 * avgA ? "AMDX" : rngA > inClsHigh / 100.0 * avgA ? "XAMD" : "normal Asia"
+    array.push(asiaR, rngA)
+    if array.size(asiaR) > 10
+        array.shift(asiaR)
+if sess == 1
+    runLH := newSess ? high : math.max(nz(runLH, high), high)
+    runLL := newSess ? low : math.min(nz(runLL, low), low)
+if newSess and sess == 2 and not na(runLH)
+    loH := runLH
+    loL := runLL
+typeOk = inVariant == "Both" or (inVariant == "AMDX only" and dayType == "AMDX") or (inVariant == "XAMD only" and dayType == "XAMD")
+
+// levels taken on this candle (wick through, last close still on the inside)
+prevC = nz(close[1], open)
+f_takenLo(lv) => not na(lv) and low < lv and prevC >= lv
+f_takenHi(lv) => not na(lv) and high > lv and prevC <= lv
+string hitLo = ""
+string hitHi = ""
+if f_takenLo(asL)
+    hitLo := f_join(hitLo, "ASIA L")
+if f_takenLo(pdL)
+    hitLo := f_join(hitLo, "PDL")
+if f_takenLo(loL)
+    hitLo := f_join(hitLo, "LON L")
+if f_takenHi(asH)
+    hitHi := f_join(hitHi, "ASIA H")
+if f_takenHi(pdH)
+    hitHi := f_join(hitHi, "PDH")
+if f_takenHi(loH)
+    hitHi := f_join(hitHi, "LON H")
+
+// ── 1H / 4H FVGs (finished candles only, no repaint) ───────────────────────
+[h1L1, h1H3, h1H1, h1L3, h1T] = request.security(syminfo.tickerid, "60",  [low[1], high[3], high[1], low[3], time[1]], lookahead = barmerge.lookahead_on)
+[h4L1, h4H3, h4H1, h4L3, h4T] = request.security(syminfo.tickerid, "240", [low[1], high[3], high[1], low[3], time[1]], lookahead = barmerge.lookahead_on)
+var float[] zT = array.new<float>()
+var float[] zB = array.new<float>()
+var int[]   zD = array.new<int>()
+var string[] zN = array.new<string>()
+f_zone(t, b, d, n) =>
+    array.push(zT, t)
+    array.push(zB, b)
+    array.push(zD, d)
+    array.push(zN, n)
+    if array.size(zT) > 20
+        array.shift(zT)
+        array.shift(zB)
+        array.shift(zN)
+        array.shift(zD)
+zMin  = nz(0.03 * adr, 0)     // ignore tiny gaps (under 3% of ADR)
+h1New = not na(h1T) and (na(h1T[1]) or h1T != h1T[1])
+h4New = not na(h4T) and (na(h4T[1]) or h4T != h4T[1])
+if h1New and h1L1 - h1H3 > zMin
+    f_zone(h1L1, h1H3, 1, "1H FVG")
+if h1New and h1L3 - h1H1 > zMin
+    f_zone(h1L3, h1H1, -1, "1H FVG")
+if h4New and h4L1 - h4H3 > zMin
+    f_zone(h4L1, h4H3, 1, "4H FVG")
+if h4New and h4L3 - h4H1 > zMin
+    f_zone(h4L3, h4H1, -1, "4H FVG")
+string poiLo = ""
+string poiHi = ""
+if array.size(zT) > 0
+    for i = array.size(zT) - 1 to 0
+        t = array.get(zT, i)
+        b = array.get(zB, i)
+        d = array.get(zD, i)
+        n = array.get(zN, i)
+        if low <= t and high >= b
+            if d == 1 and not str.contains(poiLo, n)
+                poiLo := f_join(poiLo, n)
+            if d == -1 and not str.contains(poiHi, n)
+                poiHi := f_join(poiHi, n)
+        // fully filled: the zone is used up
+        if (d == 1 and low <= b) or (d == -1 and high >= t)
+            array.remove(zT, i)
+            array.remove(zB, i)
+            array.remove(zD, i)
+            array.remove(zN, i)
+
+// ── CISD series: open of the latest down-close / up-close run ──────────────
+var int   serDir = 0
+var float downOpen = na
+var float upOpen = na
+if close < open and serDir != -1
+    serDir := -1
+    downOpen := open
+else if close > open and serDir != 1
+    serDir := 1
+    upOpen := open
+
+// ── Latest chart FVG in each direction ─────────────────────────────────────
+var float fuT = na
+var float fuB = na
+var int   fuBar = -9999
+var float fdT = na
+var float fdB = na
+var int   fdBar = -9999
+if low > high[2]
+    fuT := low
+    fuB := high[2]
+    fuBar := bar_index
+if high < low[2]
+    fdT := low[2]
+    fdB := high
+    fdBar := bar_index
+
+// ══ Model ═══════════════════════════════════════════════════════════════════
+// 0 looking · 1 consolidating · 2 leg out · 3 SMR done, needs FVG · 4 plan waiting · 5 in trade
+var int    st = 0
+var int    dir = 0                 // +1 MMBM (buy) · −1 MMSM (sell)
+var float  ocT = na
+var float  ocB = na
+var int    ocBar = na
+var int    ocEnd = na
+var int    nShelf = 0
+var float  shEdge = na             // last shelf's outer edge
+var int    cvBar = na              // curve: last point
+var float  cvPx = na
+var bool   swOn = false
+var string swName = ""
+var float  swExt = na
+var int    swBar = na
+var float  cisd = na
+var string poi = ""
+var int    smrBar = na
+var float  eP = na
+var float  sP = na
+var float  tP = na
+var float  rr = na
+var int    planBar = na
+var int    fillBar = na
+var string note = "—"
+var int    winA = 0
+var int    losA = 0
+var float  sumA = 0.0
+var int    winB = 0
+var int    losB = 0
+var float  sumB = 0.0
+var int    nSkip = 0
+
+// drawings of the live model (deleted if it dies before a plan exists)
+var box[]   mBox = array.new<box>()
+var line[]  mLin = array.new<line>()
+var label[] mLab = array.new<label>()
+var box   ocBox = na
+var box   enBox = na
+var line  enLin = na
+var line  stLin = na
+var line  tgLin = na
+var label enLab = na
+var label stLab = na
+var label tgLab = na
+
+shHi = ta.highest(high, inShBars)
+shLo = ta.lowest(low, inShBars)
+wiHi = ta.highest(high, inOCMin)
+wiLo = ta.lowest(low, inOCMin)
+padV = nz((ta.highest(high, 200) - ta.lowest(low, 200)) * 0.006, syminfo.mintick * 10)
+name = dir == 1 ? "MMBM" : "MMSM"
+
+f_text(x, y, txt, col, up) =>
+    label.new(x, y, txt, xloc = xloc.bar_index, style = up ? label.style_label_down : label.style_label_up,
+         color = color.new(col, 20), textcolor = color.white, size = size.tiny)
+f_right(y, txt, col) =>
+    label.new(bar_index + inExt, y, txt, xloc = xloc.bar_index, style = label.style_label_left,
+         color = color.new(color.black, 100), textcolor = col, size = size.small)
+
+int  fin = 0                       // 1 = drop silently · 2 = keep on chart (had a result)
+bool cancelled = false
+
+// ── Stage 0/1: consolidation ───────────────────────────────────────────────
+lim = inOCMaxH / 100.0 * adr
+if st == 1
+    dn = close < ocB or (low < ocB and hitLo != "" and close <= ocT)
+    up = close > ocT or (high > ocT and hitHi != "" and close >= ocB)
+    if dn or up
+        dir := close < ocB ? 1 : close > ocT ? -1 : dn ? 1 : -1
+        st := 2
+        ocEnd := bar_index
+        cvBar := bar_index
+        cvPx := dir == 1 ? ocB : ocT
+    else
+        if high > ocT and high - ocB <= lim
+            ocT := high
+        if low < ocB and ocT - low <= lim
+            ocB := low
+        box.set_top(ocBox, ocT)
+        box.set_bottom(ocBox, ocB)
+        box.set_right(ocBox, bar_index)
+
+// ── Stage 2: leg out, shelves, sweep, CISD ─────────────────────────────────
+if st == 2
+    if (dir == 1 and close > ocT) or (dir == -1 and close < ocB) or (not swOn and bar_index - ocEnd > inLife)
+        fin := 1
+    else if not swOn and bar_index - ocEnd >= inOCMin and wiHi - wiLo <= lim and (dir == 1 ? wiHi < ocB : wiLo > ocT)
+        fin := 1                   // price built a new full consolidation further out: that one is now the origin
+    else
+        // shelves: small pauses, each one further out than the last
+        shOut = dir == 1 ? shHi < nz(shEdge, ocB) : shLo > nz(shEdge, ocT)
+        if inShelf and nShelf < 2 and shOut and shHi - shLo <= inShMaxH / 100.0 * adr and bar_index - ocEnd >= inShBars
+            nShelf += 1
+            shEdge := dir == 1 ? shLo : shHi
+            mid = (shHi + shLo) / 2.0
+            array.push(mBox, box.new(bar_index - inShBars + 1, shHi, bar_index, shLo, xloc = xloc.bar_index,
+                 border_color = color.new(cShf, 35), bgcolor = color.new(cShf, 88), text = "shelf " + str.tostring(nShelf),
+                 text_color = color.new(cShf, 0), text_size = size.tiny, text_halign = text.align_left))
+            array.push(mLin, line.new(cvBar, cvPx, bar_index, mid, xloc = xloc.bar_index, color = color.new(cShf, 40), width = 1))
+            cvBar := bar_index
+            cvPx := mid
+        // sweep of real liquidity in the direction of the leg
+        hit = dir == 1 ? hitLo : hitHi
+        ext = dir == 1 ? low : high
+        if hit != ""
+            if not swOn
+                swOn := true
+                swName := hit
+                swExt := ext
+                poi := ""
+            else if not str.contains(swName, hit)
+                swName := f_join(swName, hit)
+        if swOn
+            if (dir == 1 ? ext <= swExt : ext >= swExt)
+                swExt := ext
+                swBar := bar_index
+                cisd := dir == 1 ? downOpen : upOpen      // open of the run that made the extreme
+                poi := dir == 1 ? poiLo : poiHi           // the turning candle itself must touch the 1H/4H FVG
+            turned = not na(cisd) and (dir == 1 ? close > cisd and close > open : close < cisd and close < open)
+            if turned
+                string why = ""
+                if not timeOk
+                    why := f_join(why, "outside window")
+                if not dayOk
+                    why := f_join(why, "not Tue-Thu")
+                if not typeOk
+                    why := f_join(why, "day type")
+                if inNeedPoi and poi == ""
+                    why := f_join(why, "no 1H/4H FVG")
+                if why == ""
+                    st := 3
+                    smrBar := bar_index
+                    col = dir == 1 ? cBuy : cSell
+                    array.push(mLab, f_text(swBar, swExt, "3 SMR · swept " + swName + (poi != "" ? "\nin " + poi + " · grade A" : "\ngrade B"), col, dir == -1))
+                    if inShelf
+                        array.push(mLin, line.new(cvBar, cvPx, swBar, swExt, xloc = xloc.bar_index, color = color.new(cShf, 40), width = 1))
+                    array.push(mLin, line.new(swBar, cisd, bar_index, cisd, xloc = xloc.bar_index, color = col, width = 1, style = line.style_dashed))
+                    if a1
+                        alert(name + " SMR: swept " + swName + ", CISD @ " + f_px(close), alert.freq_once_per_bar_close)
+                else
+                    note := "SMR ignored: " + why
+                    swOn := false
+            else if bar_index - swBar > inCisdWin
+                note := swName + " swept, no CISD (continuation)"
+                swOn := false
+
+// ── Stage 3: entry FVG → plan ──────────────────────────────────────────────
+if st == 3
+    fBar = dir == 1 ? fuBar : fdBar
+    nearE = dir == 1 ? fuT : fdB
+    // the gap belongs to the reversal leg, and price still has to come back to it
+    okF = fBar > swBar and (dir == 1 ? close > nearE : close < nearE)
+    if (dir == 1 ? low < swExt : high > swExt)
+        fin := 1
+        note := "SMR failed: sweep extreme broken"
+    else if okF
+        eP := nearE
+        sP := swExt - dir * inStopBuf * syminfo.mintick
+        risk = math.abs(eP - sP)
+        tP := inTarget == "Near side of consolidation" ? (dir == 1 ? ocB : ocT) : (dir == 1 ? ocT : ocB)
+        rr := risk > 0 ? dir * (tP - eP) / risk : 0.0
+        fullR = rr                 // room to the consolidation decides if the plan is worth taking
+        if fullR < inMinR or (inMaxStop > 0 and risk > inMaxStop)
+            fin := 1
+            nSkip += 1
+            note := fullR < inMinR ? "plan skipped: only " + str.tostring(rr, "0.0") + "R" : "plan skipped: stop " + str.tostring(risk, "0.0") + " pts"
+        else
+            st := 4
+            planBar := bar_index
+            if inCapR > 0 and fullR > inCapR
+                rr := inCapR
+                tP := eP + dir * inCapR * risk
+            col = dir == 1 ? cBuy : cSell
+            zTop = dir == 1 ? fuT : fdT
+            zBot = dir == 1 ? fuB : fdB
+            enBox := box.new(fBar - 2, zTop, bar_index + inExt, zBot, xloc = xloc.bar_index, border_color = color.new(col, 50),
+                 bgcolor = color.new(col, 85), text = "4 entry FVG", text_color = color.new(col, 0), text_size = size.tiny, text_halign = text.align_left)
+            enLin := line.new(bar_index, eP, bar_index + inExt, eP, xloc = xloc.bar_index, color = color.gray, width = 1)
+            stLin := line.new(swBar, sP, bar_index + inExt, sP, xloc = xloc.bar_index, color = cSell, width = 1)
+            tgLin := line.new(bar_index, tP, bar_index + inExt, tP, xloc = xloc.bar_index, color = cBuy, width = 1)
+            enLab := f_right(eP, "entry " + f_px(eP), color.gray)
+            stLab := f_right(sP, "stop " + f_px(sP) + " · " + str.tostring(risk, "0.0") + " pts", cSell)
+            tgLab := f_right(tP, "target " + f_px(tP) + " · " + str.tostring(rr, "0.0") + "R" + (fullR > rr ? " (room " + str.tostring(fullR, "0") + "R)" : ""), cBuy)
+            if a2
+                alert(name + " plan (" + (poi != "" ? "A" : "B") + "): entry " + f_px(eP) + ", stop " + f_px(sP) + ", target " + f_px(tP) + ", " + str.tostring(rr, "0.0") + "R", alert.freq_once_per_bar_close)
+    else if bar_index - smrBar > inFvgWin
+        fin := 1
+        note := "SMR without an entry FVG"
+
+// ── Stage 4: waiting for the retest ────────────────────────────────────────
+float res = na
+if st == 4 and bar_index > planBar
+    if (dir == 1 ? low <= eP : high >= eP)
+        st := 5
+        fillBar := bar_index
+        array.push(mLab, f_text(bar_index, dir == 1 ? low : high, "5 filled", dir == 1 ? cBuy : cSell, dir == -1))
+        if a3
+            alert(name + " entry filled @ " + f_px(eP), alert.freq_once_per_bar_close)
+        if (dir == 1 ? low <= sP : high >= sP)
+            res := -1.0
+    else if (dir == 1 ? high >= tP : low <= tP)
+        fin := 1
+        cancelled := true
+        note := "target reached without a fill"
+    else if bar_index - planBar > inFillWin
+        fin := 1
+        cancelled := true
+        note := "plan cancelled: no retest"
+
+// ── Stage 5: result (stop counts first when one candle touches both) ───────
+if st == 5 and bar_index > fillBar
+    if (dir == 1 ? low <= sP : high >= sP)
+        res := -1.0
+    else if (dir == 1 ? high >= tP : low <= tP)
+        res := rr
+if not na(res)
+    fin := 2
+    win = res > 0
+    if poi != ""
+        winA += win ? 1 : 0
+        losA += win ? 0 : 1
+        sumA += res
+    else
+        winB += win ? 1 : 0
+        losB += win ? 0 : 1
+        sumB += res
+    note := name + (win ? " target hit +" : " stopped ") + str.tostring(res, "0.0") + "R"
+    f_text(bar_index, win ? tP : sP, (win ? "+" : "") + str.tostring(res, "0.0") + "R", win ? cBuy : cSell, win ? dir == 1 : dir == -1)
+    if a4
+        alert(note, alert.freq_once_per_bar_close)
+if cancelled and a5
+    alert(name + ": " + note, alert.freq_once_per_bar_close)
+
+// keep live lines and names just past the last candle
+if st >= 4 and fin == 0
+    xE = bar_index + inExt
+    box.set_right(enBox, xE)
+    line.set_x2(enLin, xE)
+    line.set_x2(stLin, xE)
+    line.set_x2(tgLin, xE)
+    label.set_x(enLab, xE)
+    label.set_x(stLab, xE)
+    label.set_x(tgLab, xE)
+
+// ── End of model: clean up and start again ─────────────────────────────────
+if fin > 0
+    label.delete(enLab)
+    label.delete(stLab)
+    label.delete(tgLab)
+    if fin == 2
+        box.set_right(enBox, bar_index)
+        line.set_x2(enLin, bar_index)
+        line.set_x2(stLin, bar_index)
+        line.set_x2(tgLin, bar_index)
+    else
+        box.delete(enBox)
+        line.delete(enLin)
+        line.delete(stLin)
+        line.delete(tgLin)
+        while array.size(mBox) > 0
+            box.delete(array.pop(mBox))
+        while array.size(mLin) > 0
+            line.delete(array.pop(mLin))
+        while array.size(mLab) > 0
+            label.delete(array.pop(mLab))
+    array.clear(mBox)
+    array.clear(mLin)
+    array.clear(mLab)
+    ocBox := na
+    enBox := na
+    enLin := na
+    stLin := na
+    tgLin := na
+    enLab := na
+    stLab := na
+    tgLab := na
+    st := 0
+    dir := 0
+    nShelf := 0
+    shEdge := na
+    swOn := false
+    swName := ""
+    swExt := na
+    swBar := na
+    cisd := na
+    poi := ""
+
+// ── Stage 0: find the next consolidation (after the clean-up, so none is missed)
+if st == 0 and not na(adr) and bar_index > inOCMin
+    if wiHi - wiLo <= lim
+        ocT := wiHi
+        ocB := wiLo
+        ocBar := bar_index - inOCMin + 1
+        ocEnd := bar_index
+        ocBox := box.new(ocBar, ocT, bar_index, ocB, xloc = xloc.bar_index, border_color = color.new(cOC, 30),
+             bgcolor = color.new(cOC, 88), text = "1 consolidation", text_color = color.new(cOC, 0),
+             text_size = size.tiny, text_halign = text.align_left, text_valign = text.align_top)
+        array.push(mBox, ocBox)
+        st := 1
+
+// ══ Panel ═══════════════════════════════════════════════════════════════════
+pPos = switch inPos
+    "Middle right" => position.middle_right
+    "Bottom right" => position.bottom_right
+    "Bottom left"  => position.bottom_left
+    => position.top_right
+var table pan = table.new(pPos, 2, 8, bgcolor = color.new(#131722, 10), frame_width = 1, frame_color = color.new(color.gray, 60))
+f_row(r, k, v, col) =>
+    table.cell(pan, 0, r, k, text_color = color.new(color.gray, 10), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(pan, 1, r, v, text_color = col, text_size = size.tiny, text_halign = text.align_left)
+f_rec(w, l, s) => w + l == 0 ? "none yet" : str.tostring(w) + "W " + str.tostring(l) + "L · " + (s >= 0 ? "+" : "") + str.tostring(s, "0.0") + "R"
+// nearest untouched liquidity beyond price, in the direction of the leg
+f_nearLo(a, b) => na(b) or b >= close ? a : na(a) ? b : math.max(a, b)
+f_nearHi(a, b) => na(b) or b <= close ? a : na(a) ? b : math.min(a, b)
+if barstate.islast and inPanel
+    float nLo = na
+    nLo := f_nearLo(nLo, asL)
+    nLo := f_nearLo(nLo, pdL)
+    nLo := f_nearLo(nLo, loL)
+    float nHi = na
+    nHi := f_nearHi(nHi, asH)
+    nHi := f_nearHi(nHi, pdH)
+    nHi := f_nearHi(nHi, loH)
+    float nLv = dir == 1 ? nLo : nHi
+    string nNm = na(nLv) ? "" : nLv == asL ? "ASIA L" : nLv == asH ? "ASIA H" : nLv == pdL ? "PDL" : nLv == pdH ? "PDH" : nLv == loL ? "LON L" : "LON H"
+    stage = switch st
+        0 => "0/5 looking for a consolidation"
+        1 => "1/5 consolidating"
+        2 => swOn ? "2/5 swept " + swName : "2/5 leg " + (dir == 1 ? "down" : "up")
+        3 => "3/5 SMR confirmed"
+        4 => "4/5 plan ready, waiting for the retest"
+        => "5/5 in trade"
+    nextTx = switch st
+        0 => "a tight range forms"
+        1 => "a breakout or sweep"
+        2 => swOn ? "candle close " + (dir == 1 ? "above " : "below ") + f_px(cisd) + " (CISD)" : na(nLv) ? "a new liquidity level" : "sweep of " + nNm + " " + f_px(nLv)
+        3 => "an entry FVG"
+        4 => "price back to " + f_px(eP)
+        => "target " + f_px(tP)
+    dead = switch st
+        0 => "—"
+        1 => "—"
+        2 => "close " + (dir == 1 ? "above " + f_px(ocT) : "below " + f_px(ocB))
+        3 => "sweep extreme " + f_px(swExt) + " breaks"
+        4 => "no fill in " + str.tostring(math.max(inFillWin - (bar_index - planBar), 0) + 1) + " candles"
+        => "stop " + f_px(sP)
+    mCol = dir == 1 ? cBuy : dir == -1 ? cSell : color.white
+    f_row(0, "MMXM", dir == 0 ? "no model yet" : dir == 1 ? "MMBM · buy model" : "MMSM · sell model", mCol)
+    f_row(1, "Stage", stage, color.white)
+    f_row(2, "Next", nextTx, color.white)
+    f_row(3, "Dies if", dead, color.white)
+    f_row(4, "Now", dayType + " · window " + (timeOk and dayOk ? "open" : "closed"), color.white)
+    f_row(5, "Last", note, color.white)
+    f_row(6, "Grade A", f_rec(winA, losA, sumA), color.white)
+    f_row(7, "Grade B", f_rec(winB, losB, sumB) + " · skipped " + str.tostring(nSkip), color.white)

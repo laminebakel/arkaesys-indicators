@@ -1,0 +1,525 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════
+// ARKAESYS Concepts — Indicator 1 of 6
+// ICT Quarterly Clock & Cycle Grid
+// Spec: ICT_Indicator_Suite_Build_Spec.txt v1.2 — Section B
+// Covers: Vol 1 (Quarterly Theory) + Vol 4 (Sessions / DST / London / Macros)
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("ICT Quarterly Clock & Cycle Grid — ARKAESYS Concepts",
+     overlay = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+NY = "America/New_York"
+
+// ── Settings ────────────────────────────────────────────────────────────────
+inShadeSess   = input.bool(true,  "Shade sessions",            group = "Time grid")
+inShowQ       = input.bool(true,  "Show quarter squares (≤15m)", group = "Time grid")
+inShadePrime  = input.bool(true,  "Shade prime window",        group = "Time grid")
+inMacros      = input.bool(false, "Show London macro lines",   group = "Time grid")
+inMacrosStart = input.bool(true,  "Macros: starts only",       group = "Time grid")
+inMicro       = input.bool(false, "Show 22.5m micro lines",    group = "Time grid")
+inEvents      = input.bool(true,  "Show event markers",        group = "Time grid")
+
+// ── Custom events (set date + time in NY time) ──────────────────────────────
+evN1 = input.string("", "Event 1 name (e.g. CPI, FOMC, NVDA earnings)", group = "Events (NY time)")
+evD1 = input.string("", "Event 1 date (YYYY-MM-DD)", group = "Events (NY time)")
+evT1 = input.string("08:30", "Event 1 time (HH:MM, NY)", group = "Events (NY time)")
+evN2 = input.string("", "Event 2 name", group = "Events (NY time)")
+evD2 = input.string("", "Event 2 date (YYYY-MM-DD)", group = "Events (NY time)")
+evT2 = input.string("08:30", "Event 2 time (HH:MM, NY)", group = "Events (NY time)")
+evN3 = input.string("", "Event 3 name", group = "Events (NY time)")
+evD3 = input.string("", "Event 3 date (YYYY-MM-DD)", group = "Events (NY time)")
+evT3 = input.string("14:00", "Event 3 time (HH:MM, NY)", group = "Events (NY time)")
+evN4 = input.string("", "Event 4 name", group = "Events (NY time)")
+evD4 = input.string("", "Event 4 date (YYYY-MM-DD)", group = "Events (NY time)")
+evT4 = input.string("14:00", "Event 4 time (HH:MM, NY)", group = "Events (NY time)")
+
+f_evTs(d, t) =>
+    dp = str.split(d, "-")
+    tp = str.split(t, ":")
+    float r = na
+    if array.size(dp) == 3 and array.size(tp) == 2
+        y = str.tonumber(array.get(dp, 0))
+        mo = str.tonumber(array.get(dp, 1))
+        dd = str.tonumber(array.get(dp, 2))
+        hh = str.tonumber(array.get(tp, 0))
+        mm = str.tonumber(array.get(tp, 1))
+        if not na(y) and not na(mo) and not na(dd) and not na(hh) and not na(mm)
+            r := timestamp("America/New_York", int(y), int(mo), int(dd), int(hh), int(mm), 0)
+    r
+
+evNames = array.from(evN1, evN2, evN3, evN4)
+evDates = array.from(evD1, evD2, evD3, evD4)
+evTimes = array.from(evT1, evT2, evT3, evT4)
+
+inCycle   = input.string("Daily sessions", "Cycle level", options = ["Daily sessions", "London 90m", "Weekly days"], group = "Classifier")
+inClsLow  = input.float(80.0,  "AMDX: Q1 range below (% of average)", minval = 10, maxval = 100, group = "Classifier")
+inClsHigh = input.float(120.0, "XAMD: Q1 range above (% of average)", minval = 100, maxval = 300, group = "Classifier")
+inBoxMax  = input.float(40.0, "Phase labels: A max range (% of average)",  minval = 10, maxval = 90, group = "Classifier")
+inImpMin  = input.float(60.0, "Phase labels: D min range (% of average)", minval = 10, maxval = 200, group = "Classifier")
+inPhases  = input.bool(true, "Show phase labels",       group = "Classifier")
+inNuance  = input.bool(true, "Show pro-trend / nuance tags", group = "Classifier")
+
+inWeekly  = input.bool(true,  "Show weekly labels",      group = "Labels")
+inMonthly = input.bool(true,  "Show monthly labels",     group = "Labels")
+inMQ0     = input.bool(true,  "Mark M-Q0 bridge days",   group = "Labels")
+inCET     = input.bool(false, "Show CET equivalent (Algiers)", group = "Labels")
+
+inA1 = input.bool(true,  "Alert ① London Prime open",        group = "Alerts")
+inA2 = input.bool(false, "Alert ② London Prime close",       group = "Alerts")
+inA3 = input.bool(false, "Alert ③ Macro window start",       group = "Alerts")
+inA4 = input.bool(false, "Alert ④ Cycle quarter transition", group = "Alerts")
+inA5 = input.bool(false, "Alert ⑤ Classification locked",    group = "Alerts")
+
+inBox     = input.bool(true, "Show info box",  group = "Panel")
+inWm      = input.bool(true, "Show watermark", group = "Panel")
+
+// ── NY time ─────────────────────────────────────────────────────────────────
+nyH    = hour(time, NY)
+nyM    = minute(time, NY)
+nyDow  = dayofweek(time, NY)
+nyDay  = dayofmonth(time, NY)
+mins   = nyH * 60 + nyM
+m18    = (mins - 1080 + 1440) % 1440          // minutes since 18:00 NY
+sessIdx = int(math.floor(m18 / 360.0))        // 0 Asia · 1 London · 2 NY AM · 3 NY PM
+sessMins = m18 - sessIdx * 360
+qIdx    = int(math.floor(sessMins / 90.0))    // 0..3 inside session
+tfSec   = timeframe.in_seconds(timeframe.period)
+tfMin   = tfSec / 60.0
+isH1    = tfMin <= 60.0
+is15    = tfMin <= 15.0
+
+newSess = na(sessIdx[1]) ? true : sessIdx != sessIdx[1]
+newQ    = (na(qIdx[1]) ? true : qIdx != qIdx[1]) or newSess
+
+dayStamp = str.format("{0}-{1}-{2}", year(time, NY), month(time, NY), nyDay)
+var string prevDay = ""
+newDay = dayStamp != prevDay
+
+// CET (Algiers) helper — NY UTC offset 4 (EDT) or 5 (EST); CET = fixed UTC+1
+nyUtcOff = (hour(time, "UTC") - nyH + 24) % 24
+cetH(off) => (off + nyUtcOff + 1) % 24
+pad2(n) => n < 10 ? "0" + str.tostring(n) : str.tostring(n)
+hhmm(total) => str.format("{0}:{1}", int(math.floor(total / 60.0)) % 24, pad2(int(math.floor(total % 60.0))))
+nyStamp() => str.tostring(year(time, NY)) + "-" + pad2(month(time, NY)) + "-" + pad2(nyDay) + " " + pad2(nyH) + ":" + pad2(nyM)
+
+// ── Cross helpers (bar crossing a NY minute-of-day target) ──────────────────
+crossed(tgt) =>
+    p = nz(mins[1], -1)
+    not na(mins[1]) and mins >= tgt and p < tgt
+
+// ══ Session squares (≤1H) ═══════════════════════════════════════════════════
+var box   sessBox  = na
+var float sHigh = na
+var float sLow = na
+var int   sessLeft = na
+sessName(i) => i == 0 ? "Asia" : i == 1 ? "London" : i == 2 ? "NY AM" : "NY PM"
+sessColor(i) => i == 0 ? color.new(color.blue, 90) : i == 1 ? color.new(color.orange, 90) : i == 2 ? color.new(color.purple, 90) : color.new(color.teal, 90)
+
+var float prevSessH = na
+var float prevSessL = na
+if isH1 and newSess
+    if not na(sessBox)
+        box.set_right(sessBox, bar_index - 1)
+        box.set_top(sessBox, sHigh)
+        box.set_bottom(sessBox, sLow)
+        prevSessH := sHigh      // finished session's range (captured before reset)
+        prevSessL := sLow
+    sessBox := box.new(left = bar_index, top = high, right = bar_index, bottom = low,
+         border_color = color.new(sessColor(sessIdx), 40), bgcolor = inShadeSess ? sessColor(sessIdx) : na,
+         text = sessName(sessIdx), text_color = color.new(color.white, 30), text_size = size.small,
+         text_halign = text.align_left, text_valign = text.align_top)
+    sHigh := high
+    sLow  := low
+    sessLeft := bar_index
+if isH1 and not na(sessBox) and not newSess
+    sHigh := math.max(sHigh, high)
+    sLow  := math.min(sLow, low)
+    box.set_top(sessBox, sHigh)
+    box.set_bottom(sessBox, sLow)
+    box.set_right(sessBox, bar_index)
+
+// Dead Q4 rollover (16:30–18:00 NY)
+var box deadBox = na
+inDead = m18 >= 1350
+if isH1 and inDead and na(deadBox)
+    deadBox := box.new(left = bar_index, top = high, right = bar_index, bottom = low,
+         border_color = color.new(color.gray, 70), bgcolor = color.new(color.gray, 92),
+         text = "dead Q4", text_color = color.new(color.gray, 40), text_size = size.tiny)
+if isH1 and not na(deadBox) and inDead
+    box.set_top(deadBox, math.max(box.get_top(deadBox), high))
+    box.set_bottom(deadBox, math.min(box.get_bottom(deadBox), low))
+    box.set_right(deadBox, bar_index)
+if isH1 and not na(deadBox) and not inDead
+    deadBox := na
+
+// ══ Quarter squares (≤15m) ══════════════════════════════════════════════════
+var box   qBox = na
+var float qHigh = na
+var float qLow = na
+var int   qLeft = na
+var int   qPhaseBar = na
+if is15 and inShowQ and newQ
+    if not na(qBox)
+        box.set_right(qBox, bar_index - 1)
+        box.set_top(qBox, qHigh)
+        box.set_bottom(qBox, qLow)
+    qBox := box.new(left = bar_index, top = high, right = bar_index, bottom = low,
+         border_color = color.new(color.gray, 60), bgcolor = color.new(color.gray, 94),
+         text = "Q" + str.tostring(qIdx + 1), text_color = color.new(color.white, 55),
+         text_size = size.tiny, text_halign = text.align_left, text_valign = text.align_top)
+    qHigh := high
+    qLow  := low
+    qLeft := bar_index
+if is15 and not na(qBox) and not newQ
+    qHigh := math.max(qHigh, high)
+    qLow  := math.min(qLow, low)
+    box.set_top(qBox, qHigh)
+    box.set_bottom(qBox, qLow)
+    box.set_right(qBox, bar_index)
+
+// ══ London Prime window (02:00–04:00 NY) ════════════════════════════════════
+var box primeBox = na
+var line primeL1 = na
+var line primeL2 = na
+if isH1 and crossed(120)
+    primeL1 := line.new(bar_index, close, bar_index, close + syminfo.mintick, xloc = xloc.bar_index,
+         extend = extend.both, color = color.new(color.orange, 30), width = 1)
+    if inShadePrime
+        primeBox := box.new(left = bar_index, top = high, right = bar_index, bottom = low,
+             border_color = color.new(color.orange, 80), bgcolor = color.new(color.orange, 92))
+    cetOpen = inCET ? " (" + pad2(cetH(2)) + ":" + pad2(0) + "–" + pad2(cetH(4)) + ":" + pad2(0) + " CET)" : ""
+    if not na(primeL1)
+        label.new(bar_index, high, "London Prime" + cetOpen, xloc = xloc.bar_index,
+             style = label.style_label_down, color = color.new(color.orange, 40),
+             textcolor = color.white, size = size.small)
+if isH1 and not na(primeBox) and m18 >= 480 and m18 < 600
+    box.set_top(primeBox, math.max(box.get_top(primeBox), high))
+    box.set_bottom(primeBox, math.min(box.get_bottom(primeBox), low))
+    box.set_right(primeBox, bar_index)
+if isH1 and crossed(240)
+    primeL2 := line.new(bar_index, close, bar_index, close + syminfo.mintick, xloc = xloc.bar_index,
+         extend = extend.both, color = color.new(color.orange, 30), width = 1)
+    if not na(primeBox)
+        box.set_right(primeBox, bar_index)
+
+// ══ Macro lines (01:50 / 02:10 / 02:33 / 02:50 / 03:00 / 04:03 NY) ═════════
+macroLine(tgt, txt) =>
+    // starts only = 01:50 · 02:33 · 02:50 · 04:03 (per spec B6); grid is intraday-only (B2)
+    if isH1 and inMacros and (not inMacrosStart or tgt == 110 or tgt == 153 or tgt == 170 or tgt == 243)
+        if crossed(tgt)
+            line.new(bar_index, close, bar_index, close + syminfo.mintick, xloc = xloc.bar_index,
+                 extend = extend.both, color = color.new(color.gray, 45), width = 1, style = line.style_dotted)
+            label.new(bar_index, low, txt, xloc = xloc.bar_index, style = label.style_label_up,
+                 color = color.new(color.gray, 60), textcolor = color.white, size = size.tiny)
+macroLine(110, "Q2 macro")
+macroLine(130, "Q2 macro end")
+macroLine(153, "Silver Bullet")
+macroLine(170, "Q3 bridge macro")
+macroLine(180, "Q3 open")
+macroLine(243, "Q4 reload macro")
+
+// 22.5m micro lines inside London Q2
+microLine(tgt, txt) =>
+    if is15 and inMicro and crossed(tgt)
+        line.new(bar_index, close, bar_index, close + syminfo.mintick, xloc = xloc.bar_index,
+             extend = extend.both, color = color.new(color.gray, 65), width = 1, style = line.style_dotted)
+microLine(112, "")   // 01:52
+microLine(135, "")   // 02:15
+microLine(157, "")   // 02:37
+microLine(180, "")   // 03:00 (Q2.4 → Q3 boundary)
+
+// ══ Event markers ═══════════════════════════════════════════════════════════
+isNfp = nyDow == dayofweek.friday and nyDay <= 7
+if isH1 and inEvents and crossed(510)   // 08:30 NY
+    label.new(bar_index, high, isNfp ? "NFP 08:30" : "08:30", xloc = xloc.bar_index,
+         style = label.style_label_down, color = isNfp ? color.new(color.red, 30) : color.new(color.gray, 55),
+         textcolor = color.white, size = size.tiny)
+if isH1 and inEvents and crossed(120)
+    label.new(bar_index, low, "EU news window 02:00–04:30", xloc = xloc.bar_index,
+         style = label.style_label_up, color = color.new(color.gray, 80),
+         textcolor = color.new(color.white, 40), size = size.tiny)
+
+// ══ Range trackers (sessions / quarters / day) ══════════════════════════════
+var float dayH = na
+var float dayL = na
+var int   prevDow = na
+var float sessOpenPx = na
+var float qOpenPx = na
+var float qClosePx = na
+var float asiaH = na
+var float asiaL = na
+var int asiaOpenBar = na
+var float lonH = na
+var float lonL = na
+var float prevQH = na
+var float prevQL = na
+var float qH = na
+var float qL = na
+var string qPhase = na
+var int   lastAlertQ = na
+
+if newDay
+    dayH := high
+    dayL := low
+else
+    dayH := math.max(nz(dayH, high), high)
+    dayL := math.min(nz(dayL, low), low)
+
+var float asiaOpenPx = na
+if newSess
+    if sessIdx == 1
+        asiaOpenPx := sessOpenPx    // capture Asia open before overwrite
+    sessOpenPx := open
+
+// quarter stats
+if newQ
+    qOpenPx := open
+    qH := high
+    qL := low
+    qClosePx := close
+else
+    qH := math.max(nz(qH, high), high)
+    qL := math.min(nz(qL, low), low)
+    qClosePx := close
+
+// ══ Phase labels (A/M/D/X) — behavior-driven, bi-quarter spans ══════════════
+var float[] qRanges = array.new<float>(0)
+var string  prevPhaseL = ""
+var string  prevQName = ""
+var float   prevQLastH = na
+var float prevQLastL = na
+
+f_avg(arr, n) =>
+    s = array.size(arr)
+    s == 0 ? na : array.avg(arr)
+
+// Finalize previous quarter at each new quarter boundary
+var float fQH = na
+var float fQL = na
+var float fQClose = na
+var float fQOpen = na
+var int   fQLeft = na
+if is15 and inPhases
+    if newQ
+        if not na(fQH) and not na(fQL) and array.size(qRanges) >= 0
+            qRange = fQH - fQL
+            avgQ = f_avg(qRanges, 20)
+            sweepM = (not na(prevQLastL) and fQL < prevQLastL and fQClose > prevQLastL) or
+                     (not na(prevQLastH) and fQH > prevQLastH and fQClose < prevQLastH)
+            ph = ""
+            if not na(avgQ) and avgQ > 0
+                ph := sweepM ? "M" : qRange < inBoxMax / 100.0 * avgQ ? "A" :
+                      (qRange > inImpMin / 100.0 * avgQ and (fQClose > fQL + 0.75 * qRange or fQClose < fQL + 0.25 * qRange)) ? "D" : "X"
+                if ph != ""
+                    txt = ph
+                    if ph == prevPhaseL and prevQName != ""
+                        txt := ph + " · " + prevQName + "→Q" + str.tostring(qIdx == 0 ? 4 : qIdx)  // prev quarter name
+                    label.new(fQLeft, fQH, txt, xloc = xloc.bar_index, style = label.style_label_down,
+                         color = color.new(ph == "M" ? color.red : ph == "D" ? color.green : ph == "A" ? color.blue : color.gray, 45),
+                         textcolor = color.white, size = size.small)
+                    prevPhaseL := ph
+                    prevQName := "Q" + str.tostring(qIdx == 0 ? 4 : qIdx)
+            array.push(qRanges, qRange)
+            if array.size(qRanges) > 20
+                array.shift(qRanges)
+            prevQLastH := fQH
+            prevQLastL := fQL
+        // reset trackers to current quarter
+        fQH := high
+        fQL := low
+        fQClose := close
+        fQOpen := open
+        fQLeft := bar_index
+    else
+        fQH := math.max(nz(fQH, high), high)
+        fQL := math.min(nz(fQL, low), low)
+        fQClose := close
+
+// ══ Q1 classification — AMDX / XAMD ═════════════════════════════════════════
+var float[] aRanges = array.new<float>(0)   // daily-level Q1 (Asia)
+var float[] l1Ranges = array.new<float>(0)  // London-90m-level Q1
+var float[] monRanges = array.new<float>(0) // weekly-level Q1 (Mondays)
+var string cycleTag = na   // tag of the selected cycle level (drawn on chart)
+var string dayTag = na     // daily tag, na = unclear (used by the nuance tags)
+var float  cycleY = na
+var int    cycleBar = na
+
+f_classify(rng, arr) =>
+    // average of the previous ranges only (needs 3), then store the new one
+    float a = array.size(arr) < 3 ? na : array.avg(arr)
+    array.push(arr, rng)
+    if array.size(arr) > 10
+        array.shift(arr)
+    string res = na
+    if not na(a) and a > 0
+        res := rng < inClsLow / 100.0 * a ? "AMDX" : rng > inClsHigh / 100.0 * a ? "XAMD" : na
+    res
+
+// Daily: Asia Q1 finalizes at London open
+// prevSessH/L = the Asia session that just closed (asiaH/L is only updated further below)
+if isH1 and newSess and sessIdx == 1 and sessIdx[1] == 0 and not na(prevSessH) and not na(prevSessL)
+    c = f_classify(prevSessH - prevSessL, aRanges)
+    dayTag := c
+    if inCycle == "Daily sessions" and not na(c)
+        cycleTag := c
+        cycleY := prevSessH
+        cycleBar := bar_index
+        if inA5
+            alert("Cycle locked: " + c + " (Daily sessions)", alert.freq_once_per_bar_close)
+
+// London 90m level: London Q1 (00:00–01:30) finalizes at 01:30
+if is15 and inCycle == "London 90m" and newQ and sessIdx == 1 and qIdx == 1 and not na(qL[1])
+    c = f_classify(qH[1] - qL[1], l1Ranges)
+    if not na(c)
+        cycleTag := c
+        cycleY := qH[1]
+        cycleBar := bar_index
+        if inA5
+            alert("Cycle locked: " + c + " (London 90m)", alert.freq_once_per_bar_close)
+
+// Weekly level: Monday finalizes at Tuesday 00:00
+if inCycle == "Weekly days" and newDay and nyDow == dayofweek.tuesday and not na(dayH[1])
+    c = f_classify(dayH[1] - dayL[1], monRanges)
+    if not na(c)
+        cycleTag := c
+        cycleY := dayH[1]
+        cycleBar := bar_index
+        if inA5
+            alert("Cycle locked: " + c + " (Weekly)", alert.freq_once_per_bar_close)
+
+if isH1 and not na(cycleTag) and not na(cycleBar) and bar_index == cycleBar
+    label.new(cycleBar, cycleY, cycleTag, xloc = xloc.bar_index, style = label.style_label_down,
+         color = color.new(color.white, 25), textcolor = color.black, size = size.small)
+
+// ══ Session stat capture (Asia / London) ════════════════════════════════════
+if newSess and isH1
+    if sessIdx == 1 and not na(prevSessH) and not na(prevSessL)   // Asia just ended
+        asiaH := prevSessH
+        asiaL := prevSessL
+        asiaOpenBar := sessLeft
+    if sessIdx == 2 and not na(prevSessH) and not na(prevSessL)   // London just ended
+        lonH := prevSessH
+        lonL := prevSessL
+        // Pro-trend / nuance tags at London close (06:00 NY)
+        if inNuance and not na(dayTag) and dayTag == "XAMD" and not na(asiaH)
+            brokeUp   = prevSessH > asiaH and prevSessL > asiaL      // no sweep of Asia low
+            brokeDown = prevSessL < asiaL and prevSessH < asiaH      // no sweep of Asia high
+            if brokeUp or brokeDown
+                label.new(bar_index, brokeUp ? prevSessH : prevSessL, "XAMD·pro-trend", xloc = xloc.bar_index,
+                     style = brokeUp ? label.style_label_down : label.style_label_up,
+                     color = color.new(color.yellow, 35), textcolor = color.black, size = size.small)
+        if inNuance and not na(dayTag) and dayTag == "AMDX" and not na(prevSessH)
+            // stacked double range: Asia box + London also boxed
+            if array.size(aRanges) > 0 and (prevSessH - prevSessL) < inBoxMax / 100.0 * array.avg(aRanges)
+                label.new(bar_index, prevSessH, "double range", xloc = xloc.bar_index,
+                     style = label.style_label_down, color = color.new(color.gray, 50),
+                     textcolor = color.white, size = size.small)
+
+// M early: London expands against Asia direction before its own Q2 (by 01:30)
+if inNuance and is15 and crossed(90) and not na(asiaH) and not na(sessOpenPx) and not na(asiaOpenPx)
+    lonMove = close - sessOpenPx
+    asiaMid = (asiaH + asiaL) / 2.0
+    asiaDir = asiaMid - asiaOpenPx
+    if math.abs(lonMove) > 0.5 * (asiaH - asiaL) and asiaDir != 0 and math.sign(lonMove) != math.sign(asiaDir)
+        label.new(bar_index, low, "M early", xloc = xloc.bar_index, style = label.style_label_up,
+             color = color.new(color.purple, 40), textcolor = color.white, size = size.small)
+
+// NY PM 3-phase tag after 13:30
+var float pm1H = na
+var float pm1L = na
+if mins >= 780 and mins < 810 and newQ == false
+    pm1H := math.max(nz(pm1H, high), high)
+    pm1L := math.min(nz(pm1L, low), low)
+if inNuance and crossed(810) and not na(pm1H) and not na(pm1L) and array.size(qRanges) > 0
+    avgR = array.avg(qRanges)
+    tag = (pm1H - pm1L) < inBoxMax / 100.0 * avgR ? "NY PM: AMD" : "NY PM: XAM"
+    label.new(bar_index, high, tag, xloc = xloc.bar_index, style = label.style_label_down,
+         color = color.new(color.teal, 45), textcolor = color.white, size = size.small)
+if newSess and sessIdx == 0
+    pm1H := na
+    pm1L := na
+
+// ══ Day header — weekly + monthly dual labels ═══════════════════════════════
+wq = switch nyDow
+    dayofweek.monday    => 1
+    dayofweek.tuesday   => 2
+    dayofweek.wednesday => 3
+    dayofweek.thursday  => 4
+    dayofweek.friday    => 0
+    => -1
+mq = nyDay <= 7 ? 1 : nyDay <= 14 ? 2 : nyDay <= 21 ? 3 : nyDay <= 28 ? 4 : 0
+
+if newDay and isH1 and inWeekly and wq >= 0
+    wTxt = "W-Q" + (wq == 0 ? "0" : str.tostring(wq))
+    mTxt = mq == 0 ? "M-Q0" : "M-Q" + str.tostring(mq)
+    showM = inMonthly and mq != wq
+    txt = (nyDow == dayofweek.monday ? "Mon" : nyDow == dayofweek.tuesday ? "Tue" : nyDow == dayofweek.wednesday ? "Wed" : nyDow == dayofweek.thursday ? "Thu" : "Fri") +
+          " · " + wTxt + (showM ? " · " + mTxt : "")
+    label.new(bar_index, high, txt, xloc = xloc.bar_index, style = label.style_label_down,
+         color = color.new(color.black, 40), textcolor = color.white, size = size.small)
+    if inMQ0 and mq == 0
+        label.new(bar_index, low, "M-Q0 joker", xloc = xloc.bar_index, style = label.style_label_up,
+             color = color.new(color.orange, 45), textcolor = color.black, size = size.tiny)
+// custom events: vertical marker + label at the NY date/time entered
+var line[]  evLines = array.new<line>()
+var label[] evLabs  = array.new<label>()
+if barstate.islast and inEvents
+    while array.size(evLines) > 0
+        line.delete(array.pop(evLines))
+    while array.size(evLabs) > 0
+        label.delete(array.pop(evLabs))
+    for k = 0 to 3
+        nm = array.get(evNames, k)
+        ts = f_evTs(array.get(evDates, k), array.get(evTimes, k))
+        if nm != "" and not na(ts) and ts >= time - 3 * 86400000 and ts <= time + 400 * timeframe.in_seconds() * 1000
+            tsI = int(ts)
+            array.push(evLines, line.new(tsI, low, tsI, high, xloc = xloc.bar_time, extend = extend.both,
+                 color = color.new(#EF5350, 40), style = line.style_dotted, width = 1))
+            array.push(evLabs, label.new(tsI, high, nm + " " + str.format_time(tsI, "HH:mm", NY) + " NY", xloc = xloc.bar_time,
+                 style = label.style_label_down, color = color.new(#131722, 5), textcolor = #EF5350, size = size.tiny))
+prevDay := dayStamp
+
+// ══ Info box + Watermark ════════════════════════════════════════════════════
+var table info = na
+if barstate.islast and inBox
+    info := table.new(position.top_left, 1, 2, bgcolor = color.new(color.black, 25),
+         frame_width = 1, frame_color = color.new(color.gray, 50))
+    table.cell(info, 0, 0, "ICT Quarterly Clock & Cycle Grid",
+         text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 1, "Quarterly Clock — sessions, 90-min quarters & AMDX/XAMD labels",
+         text_color = color.new(color.white, 35), text_size = size.tiny)
+
+var label wm = na
+wmLo = ta.lowest(low, 100)
+wmY  = wmLo - (ta.highest(high, 100) - wmLo) * 0.06
+if barstate.islast and inWm and na(wm)
+    wm := label.new(bar_index, low, "ARKAESYS Concepts\nICT Quarterly Clock & Cycle Grid",
+         xloc = xloc.bar_index, style = label.style_label_right, color = color.new(color.gray, 100),
+         textcolor = color.new(color.gray, 65), size = size.tiny, textalign = text.align_right)
+if not na(wm) and inWm
+    label.set_xy(wm, bar_index, wmY)
+if not na(wm) and not inWm
+    label.delete(wm)
+    wm := na
+
+// ══ Alerts ①–⑤ (B15, each toggleable) ═════════════════════════════════════
+if inA1 and crossed(120)
+    alert("London Prime open — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+if inA2 and crossed(240)
+    alert("London Prime close — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+// ③ macro window start
+if inA3 and inMacros and crossed(110)
+    alert("Macro Q2 01:50 — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+if inA3 and inMacros and crossed(153)
+    alert("Macro Silver Bullet 02:33 — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+if inA3 and inMacros and crossed(170)
+    alert("Macro Q3 bridge 02:50 — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+if inA3 and inMacros and crossed(243)
+    alert("Macro Q4 reload 04:03 — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
+// ④ cycle-level quarter transition (selected level only)
+if inA4 and inCycle == "Daily sessions" and newSess
+    alert("Cycle quarter → Q" + str.tostring(sessIdx + 1) + " (" + sessName(sessIdx) + ")", alert.freq_once_per_bar_close)
+if inA4 and inCycle == "London 90m" and newQ and sessIdx == 1 and sessMins >= 90
+    alert("Cycle quarter → Q" + str.tostring(qIdx + 1) + " (London 90m)", alert.freq_once_per_bar_close)
+if inA4 and inCycle == "Weekly days" and newDay and nyDow >= dayofweek.monday and nyDow <= dayofweek.thursday
+    alert("Cycle quarter → Q" + str.tostring(wq + 1) + " (weekly)", alert.freq_once_per_bar_close)

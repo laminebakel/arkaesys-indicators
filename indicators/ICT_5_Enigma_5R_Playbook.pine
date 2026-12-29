@@ -1,0 +1,575 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════
+// ARKAESYS Concepts — Indicator 5 of 6
+// ICT Enigma 5R Playbook & Risk Planner  (v2)
+// Six neutral fact layers + one trade plan (entry, stop, 2.5R, 5R) with
+// position size. Sweep, CISD, entry and stop use the same engine as #4.
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("ICT Enigma 5R Playbook & Risk Planner — ARKAESYS Concepts",
+     overlay = true, max_boxes_count = 100, max_lines_count = 200, max_labels_count = 300)
+
+NY = "America/New_York"
+
+// ── Settings ────────────────────────────────────────────────────────────────
+inRiskMode = input.string("% of account", "Risk type", options = ["% of account", "Fixed amount"], group = "Risk")
+inAccount  = input.float(5000, "Account size", minval = 0, step = 100, group = "Risk")
+inRiskPct  = input.float(1.0, "Risk % per trade", minval = 0.05, maxval = 10, step = 0.05, group = "Risk")
+inRiskFix  = input.float(50, "Fixed risk per trade", minval = 0, step = 10, group = "Risk")
+inPtVal    = input.float(1.0, "Value of 1 point for 1 lot", minval = 0.0001, step = 0.1, group = "Risk", tooltip = "Check the contract details of your broker or prop firm. If 1 lot of NAS100 makes 1 dollar when price moves 1.0, use 1. If it makes 20, use 20.")
+inLotStep  = input.float(0.01, "Smallest lot step", minval = 0.0001, step = 0.01, group = "Risk")
+inMaxTr    = input.int(2, "No new plan after (filled trades per day)", minval = 1, maxval = 20, group = "Risk")
+
+inManE     = input.float(0, "Manual entry (0 = automatic)", minval = 0, step = 0.1, group = "Manual plan", tooltip = "Fill in entry AND stop to replace the automatic plan. Stop below entry = long, above = short.")
+inManS     = input.float(0, "Manual stop (0 = automatic)", minval = 0, step = 0.1, group = "Manual plan")
+
+inWindow   = input.string("London + NY AM", "Plan only in", options = ["Any time", "London", "London + NY AM"], group = "Automatic plan", tooltip = "London = 01:30-04:30 NY. NY AM = 07:30-10:30 NY. Checked on the CISD candle.")
+inMode     = input.string("After a sweep", "CISD type", options = ["After a sweep", "Sweep or EMA continuation", "Every CISD"], group = "Automatic plan")
+inMaxStop  = input.float(0, "Max stop size (points, 0 = off)", minval = 0, step = 5, group = "Automatic plan")
+inSeriesMin = input.int(2, "Min candles in the series", minval = 1, maxval = 12, group = "Automatic plan")
+inSwing    = input.int(10, "Extreme must be the high/low of the last (candles)", minval = 3, maxval = 50, group = "Automatic plan")
+inExpire   = input.int(24, "CISD must come within (candles after the extreme)", minval = 2, maxval = 100, group = "Automatic plan")
+inBufTicks = input.int(0, "Body close buffer (ticks)", minval = 0, group = "Automatic plan")
+inFvgWait  = input.int(10, "Entry FVG must form within (candles after CISD)", minval = 1, maxval = 60, group = "Automatic plan")
+inFillWait = input.int(24, "Forget the entry if not touched within (candles)", minval = 1, maxval = 200, group = "Automatic plan")
+inStopBuf  = input.int(2, "Stop buffer beyond the wick (ticks)", minval = 0, group = "Automatic plan")
+
+inTgtR     = input.float(5.0, "Target (R)", minval = 0.5, step = 0.5, group = "Trade management")
+inBeOn     = input.bool(true, "Move stop to entry", inline = "be", group = "Trade management")
+inBeR      = input.float(2.5, "at (R)", minval = 0.5, step = 0.5, inline = "be", group = "Trade management")
+inPart     = input.float(25, "Partial at that level (%, 0 = none)", minval = 0, maxval = 90, step = 5, group = "Trade management")
+
+evN1 = input.string("", "Event 1", inline = "e1", group = "Events (NY time)")
+evT1 = input.time(timestamp("01 Jan 2026 08:30 -0500"), "", inline = "e1", group = "Events (NY time)", tooltip = "TradingView shows this time in your chart's time zone. The panel converts it to NY time.")
+evN2 = input.string("", "Event 2", inline = "e2", group = "Events (NY time)")
+evT2 = input.time(timestamp("01 Jan 2026 08:30 -0500"), "", inline = "e2", group = "Events (NY time)")
+evN3 = input.string("", "Event 3", inline = "e3", group = "Events (NY time)")
+evT3 = input.time(timestamp("01 Jan 2026 14:00 -0500"), "", inline = "e3", group = "Events (NY time)")
+evN4 = input.string("", "Event 4", inline = "e4", group = "Events (NY time)")
+evT4 = input.time(timestamp("01 Jan 2026 14:00 -0500"), "", inline = "e4", group = "Events (NY time)")
+
+inClsLow   = input.float(80,  "AMDX: Asia range below (% of average)", minval = 10, maxval = 100, group = "Day type (same as #1)")
+inClsHigh  = input.float(120, "XAMD: Asia range above (% of average)", minval = 100, maxval = 300, group = "Day type (same as #1)")
+
+inFacts    = input.bool(true, "Show the 6 fact layers", group = "Display")
+inPlanP    = input.bool(true, "Show plan and risk rows", group = "Display")
+inPos      = input.string("Middle left", "Panel position", options = ["Middle left", "Bottom left", "Top right", "Middle right", "Bottom right"], group = "Display")
+inExt      = input.int(12, "Line length past the last candle (bars)", minval = 2, maxval = 100, group = "Display")
+a1 = input.bool(true,  "Alert: new plan",               group = "Alerts")
+a2 = input.bool(true,  "Alert: entry filled",           group = "Alerts")
+a3 = input.bool(true,  "Alert: stop / break-even hit",  group = "Alerts")
+a4 = input.bool(true,  "Alert: partial level reached",  group = "Alerts")
+a5 = input.bool(true,  "Alert: target reached",         group = "Alerts")
+a6 = input.bool(false, "Alert: London prime opens (02:00 NY)", group = "Alerts")
+
+cBuy  = #089981
+cSell = #EF5350
+cBe   = #F0B90B
+
+// ── Events ─────────────────────────────────────────────────────────────────
+f_day(t) => str.format_time(t, "yyyy-MM-dd", NY)
+
+// ── NY time ─────────────────────────────────────────────────────────────────
+nyMin   = hour(time, NY) * 60 + minute(time, NY)
+m18     = (nyMin - 1080 + 1440) % 1440
+sess    = int(math.floor(m18 / 360.0))                 // 0 Asia · 1 London · 2 NY AM · 3 NY PM
+q90     = int(math.floor(m18 / 90.0))                  // 0..15 inside the trading day
+tdDow   = dayofweek(time + 6 * 3600000, NY)            // trading day starts 18:00 NY
+newSess = na(sess[1]) ? true : sess != sess[1]
+newTD   = newSess and sess == 0
+newQ90  = na(q90[1]) ? true : q90 != q90[1]
+qIn     = q90 % 4
+wkDay   = tdDow >= dayofweek.monday and tdDow <= dayofweek.thursday
+inLon   = sess == 1 and (qIn == 1 or qIn == 2)
+inNyam  = sess == 2 and (qIn == 1 or qIn == 2)
+winOpen = inLon or inNyam
+timeOk  = inWindow == "Any time" or inLon or (inWindow == "London + NY AM" and inNyam)
+
+f_px(p) => str.tostring(p, format.mintick)
+f_join(a, b) => a == "" ? b : a + " + " + b
+f_p2(n) => n < 10 ? "0" + str.tostring(n) : str.tostring(n)
+nyClock = f_p2(int(math.floor(nyMin / 60.0))) + ":" + f_p2(nyMin % 60)
+
+emF  = ta.ema(close, 9)
+emS  = ta.ema(close, 15)
+fanUp = emF > emS and emF > emF[1] and emS > emS[1]
+fanDn = emF < emS and emF < emF[1] and emS < emS[1]
+hiX   = ta.highest(high, inSwing)
+loX   = ta.lowest(low, inSwing)
+
+// ── Liquidity taken on this candle ─────────────────────────────────────────
+var float tdH = na
+var float tdL = na
+var float pdH = na
+var float pdL = na
+var float rAH = na
+var float rAL = na
+var float asH = na
+var float asL = na
+var float rLH = na
+var float rLL = na
+var float loH = na
+var float loL = na
+var float rQH = na
+var float rQL = na
+var float pqH = na
+var float pqL = na
+if newTD
+    pdH := tdH
+    pdL := tdL
+    tdH := high
+    tdL := low
+    asH := na
+    asL := na
+    loH := na
+    loL := na
+else
+    tdH := math.max(nz(tdH, high), high)
+    tdL := math.min(nz(tdL, low), low)
+if newSess and sess == 1
+    asH := rAH
+    asL := rAL
+if newSess and sess == 2
+    loH := rLH
+    loL := rLL
+if sess == 0
+    rAH := newSess ? high : math.max(nz(rAH, high), high)
+    rAL := newSess ? low : math.min(nz(rAL, low), low)
+if sess == 1
+    rLH := newSess ? high : math.max(nz(rLH, high), high)
+    rLL := newSess ? low : math.min(nz(rLL, low), low)
+if newQ90
+    pqH := rQH
+    pqL := rQL
+    rQH := high
+    rQL := low
+else
+    rQH := math.max(nz(rQH, high), high)
+    rQL := math.min(nz(rQL, low), low)
+
+prevC = nz(close[1], open)
+f_lo(lv) => not na(lv) and low < lv and prevC >= lv
+f_hi(lv) => not na(lv) and high > lv and prevC <= lv
+string hitLo = ""
+string hitHi = ""
+if f_lo(asL)
+    hitLo := f_join(hitLo, "ASIA L")
+if f_lo(pdL)
+    hitLo := f_join(hitLo, "PDL")
+if f_lo(loL)
+    hitLo := f_join(hitLo, "LON L")
+if f_lo(pqL) and hitLo == ""
+    hitLo := "90m L"
+if f_hi(asH)
+    hitHi := f_join(hitHi, "ASIA H")
+if f_hi(pdH)
+    hitHi := f_join(hitHi, "PDH")
+if f_hi(loH)
+    hitHi := f_join(hitHi, "LON H")
+if f_hi(pqH) and hitHi == ""
+    hitHi := "90m H"
+
+// ══ CISD engine: side 0 = bullish (from a low) · side 1 = bearish ═══════════
+var int   run = 0                   // + up-close run · − down-close run
+var int   dnLen = 0
+var int   upLen = 0
+var float dnOpen = na
+var float upOpen = na
+if close < open
+    run := run < 0 ? run - 1 : -1
+    if run == -1
+        dnOpen := open
+    dnLen := -run
+else if close > open
+    run := run > 0 ? run + 1 : 1
+    if run == 1
+        upOpen := open
+    upLen := run
+
+var bool[]   aOn  = array.new<bool>(2, false)
+var float[]  aExt = array.new<float>(2, na)
+var int[]    aBar = array.new<int>(2, -9999)
+var float[]  aLvl = array.new<float>(2, na)
+var int[]    aLen = array.new<int>(2, 0)
+var string[] aSw  = array.new<string>(2, "")
+var int[]    aSwB = array.new<int>(2, -9999)
+
+int    fire = 0                     // +1 / −1 when a CISD confirms on this candle
+float  fExt = na
+int    fExtBar = na
+string fSw = ""
+for sd = 0 to 1
+    ext = sd == 0 ? low : high
+    isX = sd == 0 ? low <= loX : high >= hiX
+    hit = sd == 0 ? hitLo : hitHi
+    if array.get(aOn, sd) and bar_index - array.get(aBar, sd) > inExpire
+        array.set(aOn, sd, false)
+    if isX and not (array.get(aOn, sd) and (sd == 0 ? ext > array.get(aExt, sd) : ext < array.get(aExt, sd)))
+        if not array.get(aOn, sd) or bar_index - array.get(aSwB, sd) > 12
+            array.set(aSw, sd, "")
+        array.set(aOn, sd, true)
+        array.set(aExt, sd, ext)
+        array.set(aBar, sd, bar_index)
+        array.set(aLvl, sd, sd == 0 ? dnOpen : upOpen)      // open of the run that made the extreme
+        array.set(aLen, sd, sd == 0 ? dnLen : upLen)
+    if hit != ""
+        array.set(aSw, sd, str.contains(array.get(aSw, sd), hit) ? array.get(aSw, sd) : f_join(array.get(aSw, sd), hit))
+        array.set(aSwB, sd, bar_index)
+    lv = array.get(aLvl, sd)
+    buf = inBufTicks * syminfo.mintick
+    if array.get(aOn, sd) and not na(lv) and array.get(aLen, sd) >= inSeriesMin
+        if sd == 0 ? close > lv + buf and close > open : close < lv - buf and close < open
+            array.set(aOn, sd, false)
+            sw = array.get(aSw, sd)
+            cont = sd == 0 ? fanUp : fanDn
+            if timeOk and (sw != "" or inMode == "Every CISD" or (inMode == "Sweep or EMA continuation" and cont))
+                fire := sd == 0 ? 1 : -1
+                fExt := array.get(aExt, sd)
+                fExtBar := array.get(aBar, sd)
+                fSw := sw
+            array.set(aSw, sd, "")
+
+// ── Chart FVGs ─────────────────────────────────────────────────────────────
+var float fuT = na
+var float fuB = na
+var int   fuBar = -9999
+var float fdT = na
+var float fdB = na
+var int   fdBar = -9999
+if low > high[2]
+    fuT := low
+    fuB := high[2]
+    fuBar := bar_index
+if high < low[2]
+    fdT := low[2]
+    fdB := high
+    fdBar := bar_index
+
+// ══ Facts ═══════════════════════════════════════════════════════════════════
+// L1: finished daily candles + side of the 4H range (last 20 candles)
+[dC1, dC2] = request.security(syminfo.tickerid, "D", [close[1], close[2]], lookahead = barmerge.lookahead_on)
+[h4H, h4L] = request.security(syminfo.tickerid, "240", [ta.highest(high, 20), ta.lowest(low, 20)], lookahead = barmerge.lookahead_off)
+// L2: day type from Asia, against the average of the previous Asia ranges
+var float[] asiaR = array.new<float>()
+var string dayType = "Asia still forming"
+if newTD
+    dayType := "Asia still forming"
+if newSess and sess == 1 and not na(asH)
+    rngA = asH - asL
+    float avgA = array.size(asiaR) < 3 ? na : array.avg(asiaR)
+    dayType := na(avgA) ? "not enough history" : rngA < inClsLow / 100.0 * avgA ? "AMDX" : rngA > inClsHigh / 100.0 * avgA ? "XAMD" : "normal Asia"
+    array.push(asiaR, rngA)
+    if array.size(asiaR) > 10
+        array.shift(asiaR)
+// L3: midnight open, Asia and PDH/PDL since the trading day started
+var float mid = na
+var bool asHt = false
+var bool asLt = false
+if newTD
+    mid := na
+    asHt := false
+    asLt := false
+if newSess and sess == 1
+    mid := open
+if sess > 0 and not na(asH)
+    asHt := asHt or high > asH
+    asLt := asLt or low < asL
+pdHt = not na(pdH) and tdH > pdH
+pdLt = not na(pdL) and tdL < pdL
+f_tk(h, l) => h and l ? "both taken" : h ? "high taken" : l ? "low taken" : "untouched"
+// L5 / L6: last sweep and last CISD of this trading day
+var string lastSw = ""
+var string lastCi = ""
+var int nCisd = 0
+if newTD
+    lastSw := ""
+    lastCi := ""
+    nCisd := 0
+if hitLo != "" or hitHi != ""
+    lastSw := (hitLo != "" and hitHi != "" ? f_join(hitLo, hitHi) : hitLo + hitHi) + " @ " + nyClock
+if fire != 0
+    nCisd += 1
+    lastCi := (fire == 1 ? "▲ " : "▼ ") + nyClock + (fSw != "" ? " after " + fSw : "")
+
+// ══ Plan ════════════════════════════════════════════════════════════════════
+// 0 none · 1 CISD, waiting for an entry zone · 2 entry waiting · 3 in trade
+var int    ps = 0
+var int    pDir = 0
+var int    pBar = na
+var int    pExtB = na
+var float  pE = na
+var float  pS = na
+var float  pT = na
+var float  pBe = na
+var float  pRisk = na
+var int    pEBar = na
+var int    pFill = na
+var bool   pHalf = false            // partial level reached
+var string pTime = ""
+var int    nTr = 0
+var float  sumDay = 0.0
+var int    nWin = 0
+var int    nBe = 0
+var int    nLos = 0
+var float  sumR = 0.0
+var string note = "—"
+var line   lE = na
+var line   lS = na
+var line   lT = na
+var line   lB = na
+var label  tE = na
+var label  tS = na
+var label  tT = na
+var label  tB = na
+
+manual = inManE > 0 and inManS > 0 and inManE != inManS
+f_lab(y, txt, col) =>
+    label.new(bar_index + inExt, y, txt, xloc = xloc.bar_index, style = label.style_label_left,
+         color = color.new(color.black, 100), textcolor = col, size = size.small)
+f_lin(y, col, w, sty) =>
+    line.new(bar_index, y, bar_index + inExt, y, xloc = xloc.bar_index, color = col, width = w, style = sty)
+riskMoney = inRiskMode == "Fixed amount" ? inRiskFix : inAccount * inRiskPct / 100.0
+// always rounded DOWN, so the risk is never above the chosen amount
+f_lots(r) => math.floor(riskMoney / (r * inPtVal) / inLotStep + 1e-9) * inLotStep
+f_money(x) => str.tostring(x, "#,##0.##")
+
+if newTD
+    nTr := 0
+    sumDay := 0.0
+float res = na
+bool  drop = false
+part = inPart / 100.0
+
+// an open plan is closed at the end of the trading day, at the last close before 18:00 NY
+if newTD and ps > 0
+    if ps == 3
+        r = pDir * (close[1] - pE) / pRisk
+        res := pHalf ? part * inBeR + (1 - part) * r : r
+        note := "closed at day end"
+    else
+        drop := true
+        note := "plan expired at day end"
+
+// a waiting plan is replaced by a new CISD, a running trade is not
+if not drop and na(res) and fire != 0 and ps < 3 and not manual and nTr < inMaxTr
+    if ps > 0
+        line.delete(lE)
+        line.delete(lS)
+        line.delete(lT)
+        line.delete(lB)
+        label.delete(tE)
+        label.delete(tS)
+        label.delete(tT)
+        label.delete(tB)
+        note := "replaced by a new CISD"
+    ps := 1
+    pDir := fire
+    pBar := bar_index
+    pExtB := fExtBar
+    pS := fExt - fire * inStopBuf * syminfo.mintick
+    pE := na
+    pHalf := false
+    pTime := nyClock
+
+if ps > 0 and ps < 3 and bar_index > pBar and not drop and (pDir == 1 ? low <= pS : high >= pS) and not (ps == 2 and (pDir == 1 ? low <= pE : high >= pE))
+    drop := true
+    note := "stop level broken before entry"
+
+// running trade: the stop counts first when one candle touches both
+if ps == 3 and na(res) and bar_index > pFill
+    stopNow = pHalf and inBeOn ? pE : pS
+    if pDir == 1 ? low <= stopNow : high >= stopNow
+        res := pHalf ? part * inBeR + (inBeOn ? 0.0 : -(1 - part)) : -1.0
+        note := pHalf and inBeOn ? "stopped at entry" : "stop hit"
+        if a3
+            alert("Plan: " + note + " @ " + f_px(stopNow), alert.freq_once_per_bar_close)
+    else
+        if not pHalf and inBeR < inTgtR and (pDir == 1 ? high >= pBe : low <= pBe)
+            pHalf := true
+            line.set_color(lB, color.new(cBe, 60))
+            label.set_text(tB, str.tostring(inBeR, "0.0") + "R reached" + (inBeOn ? ", stop at entry" : ""))
+            if inBeOn
+                line.set_y1(lS, pE)
+                line.set_y2(lS, pE)
+                label.set_y(tS, pE)
+                label.set_text(tS, "")
+                label.set_text(tE, "entry = stop " + f_px(pE))
+            if a4
+                alert("Plan: " + str.tostring(inBeR, "0.0") + "R reached @ " + f_px(pBe), alert.freq_once_per_bar_close)
+        if pDir == 1 ? high >= pT : low <= pT
+            res := pHalf ? part * inBeR + (1 - part) * inTgtR : inTgtR
+            note := "target hit"
+            if a5
+                alert("Plan: target " + str.tostring(inTgtR, "0.0") + "R reached @ " + f_px(pT), alert.freq_once_per_bar_close)
+
+// waiting entry
+if ps == 2 and not drop
+    if pDir == 1 ? low <= pE : high >= pE
+        ps := 3
+        pFill := bar_index
+        nTr += 1
+        label.set_text(tE, "entry " + f_px(pE) + " (filled)")
+        if a2
+            alert("Plan: entry filled @ " + f_px(pE), alert.freq_once_per_bar_close)
+        if pDir == 1 ? low <= pS : high >= pS
+            res := -1.0
+            note := "stop hit"
+            if a3
+                alert("Plan: stop hit @ " + f_px(pS), alert.freq_once_per_bar_close)
+    else if bar_index - pEBar > inFillWait
+        drop := true
+        note := "entry not touched in time"
+
+// entry zone: same rule as #4 (FVG of the reversal leg, or an opposite FVG it closed through)
+if ps == 1 and not drop
+    float e = na
+    if pDir == 1
+        e := fuBar > pExtB and close > fuT ? fuT : fdBar > pExtB - 12 and fdBar < bar_index and close > fdT ? fdT : na
+    else
+        e := fdBar > pExtB and close < fdB ? fdB : fuBar > pExtB - 12 and fuBar < bar_index and close < fuB ? fuB : na
+    if not na(e)
+        pE := e
+        pRisk := math.abs(pE - pS)
+        if inMaxStop > 0 and pRisk > inMaxStop
+            drop := true
+            note := "skipped: stop " + str.tostring(pRisk, "0.0") + " pts is over your max"
+        else
+            ps := 2
+            pEBar := bar_index
+            pT := pE + pDir * inTgtR * pRisk
+            pBe := pE + pDir * inBeR * pRisk
+            lE := f_lin(pE, color.gray, 1, line.style_solid)
+            lS := f_lin(pS, cSell, 1, line.style_solid)
+            lT := f_lin(pT, cBuy, 1, line.style_solid)
+            tE := f_lab(pE, "entry " + f_px(pE), color.gray)
+            tS := f_lab(pS, "stop " + f_px(pS) + " · " + str.tostring(pRisk, "0.0") + " pts", cSell)
+            tT := f_lab(pT, "target " + f_px(pT) + " · " + str.tostring(inTgtR, "0.0") + "R", cBuy)
+            if inBeR < inTgtR
+                lB := f_lin(pBe, cBe, 1, line.style_dashed)
+                tB := f_lab(pBe, str.tostring(inBeR, "0.0") + "R" + (inPart > 0 ? " · partial " + str.tostring(inPart, "0") + "%" : "") + (inBeOn ? " · stop to entry" : ""), cBe)
+            if a1
+                alert("New plan " + (pDir == 1 ? "LONG" : "SHORT") + ": entry " + f_px(pE) + ", stop " + f_px(pS) + " (" + str.tostring(pRisk, "0.0") + " pts), target " + f_px(pT) + ", " + str.tostring(f_lots(pRisk), "#.####") + " lots", alert.freq_once_per_bar_close)
+    else if bar_index - pBar > inFvgWait
+        drop := true
+        note := "CISD without an entry FVG"
+
+if not na(res)
+    sumR += res
+    sumDay += newTD ? 0.0 : res      // a day-end close belongs to the day that just finished
+    nWin += res > 0 ? 1 : 0
+    nBe += res == 0 ? 1 : 0
+    nLos += res < 0 ? 1 : 0
+    note := note + " " + (res > 0 ? "+" : "") + str.tostring(res, "0.0#") + "R"
+    label.new(bar_index, pDir == 1 ? high : low, (res > 0 ? "+" : "") + str.tostring(res, "0.0#") + "R", xloc = xloc.bar_index,
+         style = pDir == 1 ? label.style_label_down : label.style_label_up, color = color.new(res > 0 ? cBuy : res < 0 ? cSell : color.gray, 25),
+         textcolor = color.white, size = size.tiny)
+if drop or not na(res)
+    line.delete(lE)
+    line.delete(lS)
+    line.delete(lT)
+    line.delete(lB)
+    label.delete(tE)
+    label.delete(tS)
+    label.delete(tT)
+    label.delete(tB)
+    lE := na
+    lS := na
+    lT := na
+    lB := na
+    tE := na
+    tS := na
+    tT := na
+    tB := na
+    ps := 0
+    pDir := 0
+else if ps >= 2
+    xE = bar_index + inExt
+    line.set_x2(lE, xE)
+    line.set_x2(lS, xE)
+    line.set_x2(lT, xE)
+    line.set_x2(lB, xE)
+    label.set_x(tE, xE)
+    label.set_x(tS, xE)
+    label.set_x(tT, xE)
+    label.set_x(tB, xE)
+
+if a6 and nyMin >= 120 and nz(nyMin[1], 1440) < 120
+    alert("London prime window open", alert.freq_once_per_bar_close)
+
+// ══ Manual plan (drawn on the last candle, not counted in the record) ═══════
+mDir  = inManE > inManS ? 1 : -1
+mRisk = math.abs(inManE - inManS)
+var line[]  mLin = array.new<line>()
+var label[] mLab = array.new<label>()
+if barstate.islast and manual
+    while array.size(mLin) > 0
+        line.delete(array.pop(mLin))
+    while array.size(mLab) > 0
+        label.delete(array.pop(mLab))
+    array.push(mLin, f_lin(inManE, color.gray, 1, line.style_solid))
+    array.push(mLin, f_lin(inManS, cSell, 1, line.style_solid))
+    array.push(mLin, f_lin(inManE + mDir * inBeR * mRisk, cBe, 1, line.style_dashed))
+    array.push(mLin, f_lin(inManE + mDir * inTgtR * mRisk, cBuy, 1, line.style_solid))
+    array.push(mLab, f_lab(inManE, "manual entry " + f_px(inManE), color.gray))
+    array.push(mLab, f_lab(inManS, "stop " + f_px(inManS) + " · " + str.tostring(mRisk, "0.0") + " pts", cSell))
+    array.push(mLab, f_lab(inManE + mDir * inBeR * mRisk, str.tostring(inBeR, "0.0") + "R", cBe))
+    array.push(mLab, f_lab(inManE + mDir * inTgtR * mRisk, "target " + f_px(inManE + mDir * inTgtR * mRisk) + " · " + str.tostring(inTgtR, "0.0") + "R", cBuy))
+
+// ══ Panel ═══════════════════════════════════════════════════════════════════
+pPos = switch inPos
+    "Bottom left"  => position.bottom_left
+    "Top right"    => position.top_right
+    "Middle right" => position.middle_right
+    "Bottom right" => position.bottom_right
+    => position.middle_left
+var table pan = table.new(pPos, 2, 13, bgcolor = color.new(#131722, 10), frame_width = 1, frame_color = color.new(color.gray, 60))
+f_row(r, k, v, col) =>
+    table.cell(pan, 0, r, k, text_color = color.new(color.gray, 10), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(pan, 1, r, v, text_color = col, text_size = size.tiny, text_halign = text.align_left)
+// nearest untouched liquidity beyond the entry, in the plan's direction
+f_pick(best, lv, d, e) => na(lv) or d * (lv - e) <= 0 ? best : na(best) or d * (lv - best) < 0 ? lv : best
+if barstate.islast
+    cT = color.white
+    if inFacts
+        wd = tdDow == dayofweek.monday ? "Monday, W-Q1 (observe)" : tdDow == dayofweek.tuesday ? "Tuesday, W-Q2" : tdDow == dayofweek.wednesday ? "Wednesday, W-Q3" : tdDow == dayofweek.thursday ? "Thursday, W-Q4" : "Friday, W-Q0 (joker)"
+        dom = dayofmonth(time + 6 * 3600000, NY)
+        mo = dom <= 7 ? "M-Q1" : dom <= 14 ? "M-Q2" : dom <= 21 ? "M-Q3" : dom <= 28 ? "M-Q4" : "M-Q0 (joker)"
+        sn = sess == 0 ? "Asia" : sess == 1 ? "London" : sess == 2 ? "NY AM" : "NY PM"
+        mc = nyMin >= 110 and nyMin < 130 ? " · macro 01:50" : nyMin >= 153 and nyMin < 170 ? " · macro 02:33" : nyMin >= 170 and nyMin < 190 ? " · macro 02:50" : nyMin >= 243 and nyMin < 270 ? " · macro 04:03" : ""
+        f_row(0, "1 Big picture", (dC1 >= dC2 ? "last day closed up" : "last day closed down") + " · 4H " + (close > (h4H + h4L) / 2.0 ? "premium" : "discount"), cT)
+        f_row(1, "2 Day", wd + " · " + mo + " · " + dayType, cT)
+        f_row(2, "3 Levels", (na(mid) ? "MID not set" : close < mid ? "below MID" : "above MID") + " · Asia " + (na(asH) ? "forming" : f_tk(asHt, asLt)) + " · PDH/PDL " + (na(pdH) ? "—" : f_tk(pdHt, pdLt)), cT)
+        f_row(3, "4 Time", sn + " Q" + str.tostring(qIn + 1) + (nyMin >= 120 and nyMin < 240 ? " · London prime" : "") + mc, cT)
+        f_row(4, "5 Sweep", lastSw == "" ? "none today" : lastSw, cT)
+        f_row(5, "6 Trigger", "CISD " + (lastCi == "" ? "none today" : lastCi) + " · EMA " + (fanUp ? "up" : fanDn ? "down" : "mixed"), cT)
+    if inPlanP
+        pOn = manual or ps >= 2
+        d  = manual ? mDir : pDir
+        e  = manual ? inManE : pE
+        rk = manual ? mRisk : pRisk
+        f_row(6, "Plan", manual ? (d == 1 ? "manual LONG" : "manual SHORT") : ps == 0 ? (nTr >= inMaxTr ? "done for today (" + str.tostring(nTr) + " trades)" : "none, waiting for a CISD in your window") : (d == 1 ? "LONG " : "SHORT ") + pTime + " NY · " + (ps == 1 ? "waiting for an FVG" : ps == 2 ? "waiting for the entry" : "in trade " + (d * (close - e) / rk >= 0 ? "+" : "") + str.tostring(d * (close - e) / rk, "0.0") + "R"), d == 1 and pOn ? cBuy : d == -1 and pOn ? cSell : cT)
+        float near = na
+        string rm = "—"
+        string sz = "—"
+        if pOn
+            near := f_pick(near, d == 1 ? pdH : pdL, d, e)
+            near := f_pick(near, d == 1 ? asH : asL, d, e)
+            near := f_pick(near, d == 1 ? loH : loL, d, e)
+            nm = na(near) ? "" : near == pdH ? "PDH" : near == pdL ? "PDL" : near == asH ? "ASIA H" : near == asL ? "ASIA L" : near == loH ? "LON H" : "LON L"
+            rm := na(near) ? "no mapped level in the way" : nm + " " + f_px(near) + " is " + str.tostring(math.abs(near - e) / rk, "0.0") + "R away"
+            lots = f_lots(rk)
+            sz := lots <= 0 ? "too small for 1 lot step, stop is too wide" : str.tostring(lots, "#.####") + " lots · risk " + f_money(lots * rk * inPtVal) + " · " + str.tostring(inTgtR, "0.0") + "R = " + f_money(lots * rk * inPtVal * inTgtR)
+        f_row(7, "First level", rm, cT)
+        f_row(8, "Size", sz, cT)
+        f_row(9, "Today", str.tostring(nTr) + "/" + str.tostring(inMaxTr) + " plan trades · " + (sumDay > 0 ? "+" : "") + str.tostring(sumDay, "0.0#") + "R · " + str.tostring(nCisd) + " CISDs", cT)
+        f_row(10, "Last", note, cT)
+        f_row(11, "Record", nWin + nBe + nLos == 0 ? "none yet" : str.tostring(nWin) + "W " + str.tostring(nBe) + "BE " + str.tostring(nLos) + "L · " + (sumR > 0 ? "+" : "") + str.tostring(sumR, "0.0") + "R on this chart", cT)
+    evN = array.from(evN1, evN2, evN3, evN4)
+    evT = array.from(evT1, evT2, evT3, evT4)
+    string ev = ""
+    if tdDow == dayofweek.friday and dayofmonth(time + 6 * 3600000, NY) <= 7
+        ev := "first Friday: NFP is usually 08:30"
+    for i = 0 to 3
+        tm = array.get(evT, i)
+        if array.get(evN, i) != "" and (f_day(tm) == f_day(time) or (tm > time and tm - time <= 3 * 86400000))
+            ev := f_join(ev, array.get(evN, i) + " " + (f_day(tm) == f_day(time) ? "today " : str.format_time(tm, "EEE ", NY)) + str.format_time(tm, "HH:mm", NY))
+    f_row(12, "News", ev == "" ? "nothing entered for the next 3 days" : ev, ev == "" ? cT : cBe)

@@ -1,0 +1,300 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════
+// ARKAESYS Concepts — Indicator 6 of 6
+// ICT ADR Fuel Gauge & Session Quota  (v2)
+// How much of the average daily range is used, how much room is left on each
+// side, and whether your target still fits in it.
+// ADR = average high-low of the last finished full trading days
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("ICT ADR Fuel Gauge & Session Quota — ARKAESYS Concepts",
+     overlay = true, max_boxes_count = 50, max_lines_count = 100, max_labels_count = 100)
+
+NY = "America/New_York"
+
+// ── Settings ────────────────────────────────────────────────────────────────
+inDays    = input.int(5, "ADR: finished days to average", minval = 1, maxval = 60, group = "ADR")
+inStart   = input.string("18:00 NY", "Trading day starts", options = ["18:00 NY", "00:00 NY"], group = "ADR", tooltip = "18:00 NY = the day starts with Asia, same as #2 to #5.")
+inMinHrs  = input.float(12, "Ignore short days under (hours)", minval = 0, maxval = 23, step = 1, group = "ADR", tooltip = "Holidays and Sunday evenings would make the average too small.")
+
+inStopP   = input.float(30, "Your stop (points)", minval = 0.1, step = 1, group = "Does my target fit?")
+inTgtR    = input.float(5, "Your target (R)", minval = 0.5, step = 0.5, group = "Does my target fit?")
+
+inLevels  = input.string("100% and 125%", "ADR levels", options = ["Off", "100% only", "100% and 125%", "All (25% to 150%)"], group = "ADR levels")
+inSide    = input.string("Both", "Side", options = ["Both", "Up (from day low)", "Down (from day high)"], group = "ADR levels")
+c25  = input.color(#089981, "25",  inline = "lad", group = "ADR levels")
+c50  = input.color(#F0B90B, "50",  inline = "lad", group = "ADR levels")
+c75  = input.color(#FF9800, "75",  inline = "lad", group = "ADR levels")
+c100 = input.color(#EF5350, "100", inline = "lad", group = "ADR levels")
+c125 = input.color(#D32F2F, "125", inline = "lad", group = "ADR levels")
+c150 = input.color(#B71C1C, "150", inline = "lad", group = "ADR levels")
+inHL      = input.bool(true, "Show day high and low", group = "ADR levels")
+
+inBand    = input.bool(true, "Show the 1/3 ADR Judas band", group = "Judas band and path")
+inBandA   = input.string("Midnight open", "Band around", options = ["Midnight open", "Day open"], group = "Judas band and path")
+inMid     = input.bool(false, "Show midnight open line (#2 already draws it)", group = "Judas band and path")
+inPathMin = input.float(30, "Path: London must move at least (% of ADR) from midnight open", minval = 5, step = 5, group = "Judas band and path")
+inPathRej = input.float(10, "Path: then close back by (% of ADR)", minval = 1, step = 1, group = "Judas band and path")
+
+inKZ      = input.float(65, "Warn at 02:00 NY if used is over (%)", minval = 10, step = 5, group = "Alerts")
+a100  = input.bool(true,  "Alert: 100% of ADR used", group = "Alerts")
+a125  = input.bool(true,  "Alert: 125% of ADR used", group = "Alerts")
+a150  = input.bool(true,  "Alert: 150% of ADR used", group = "Alerts")
+aKZ   = input.bool(true,  "Alert: too much used at 02:00 NY", group = "Alerts")
+aNews = input.bool(false, "Alert: under 15% used before 08:30 NY news", group = "Alerts")
+aPath = input.bool(false, "Alert: London path confirmed or failed", group = "Alerts")
+
+inPanel   = input.bool(true, "Show panel", group = "Display")
+inPos     = input.string("Middle right", "Panel position", options = ["Top right", "Middle right", "Bottom right", "Middle left", "Bottom left"], group = "Display")
+inExt     = input.int(12, "Line length past the last candle (bars)", minval = 2, maxval = 100, group = "Display")
+
+cOr = #F59E0B
+
+// ── NY time ─────────────────────────────────────────────────────────────────
+tfMin   = timeframe.in_seconds(timeframe.period) / 60.0
+nyMin   = hour(time, NY) * 60 + minute(time, NY)
+m18     = (nyMin - 1080 + 1440) % 1440
+sess    = int(math.floor(m18 / 360.0))                 // 0 Asia · 1 London · 2 NY AM · 3 NY PM
+newSess = na(sess[1]) ? true : sess != sess[1]
+gap     = time - nz(time[1], time) > 24 * 3600000       // weekend or full holiday
+newD    = gap or (newSess and (inStart == "18:00 NY" ? sess == 0 : sess == 1))
+f_cross(t) => not na(nyMin[1]) and nyMin >= t and nyMin[1] < t
+
+f_px(p) => str.tostring(p, format.mintick)
+f_p(x) => str.tostring(x, "0") + "%"
+padV = nz((ta.highest(high, 200) - ta.lowest(low, 200)) * 0.012, syminfo.mintick * 20)
+
+// ── Day range and ADR ───────────────────────────────────────────────────────
+var float dH = na
+var float dL = na
+var float dO = na
+var int   dBar = na
+var int   dCnt = 0
+var float[] rng = array.new<float>()
+var float adr = na
+// history of full days: how often did the range pass 100 / 125 / 150% of the ADR known that morning
+var int nDay = 0
+var int n100 = 0
+var int n125 = 0
+var int n150 = 0
+if newD
+    if not na(dH) and dCnt * tfMin >= inMinHrs * 60
+        if not na(adr)
+            nDay += 1
+            n100 += dH - dL >= adr ? 1 : 0
+            n125 += dH - dL >= 1.25 * adr ? 1 : 0
+            n150 += dH - dL >= 1.5 * adr ? 1 : 0
+        array.push(rng, dH - dL)
+        if array.size(rng) > inDays
+            array.shift(rng)
+        adr := array.size(rng) == inDays ? array.avg(rng) : na
+    dH := high
+    dL := low
+    dO := open
+    dBar := bar_index
+    dCnt := 1
+else
+    dH := math.max(nz(dH, high), high)
+    dL := math.min(nz(dL, low), low)
+    dCnt += 1
+ok   = not na(adr) and adr > 0
+used = ok ? (dH - dL) / adr * 100.0 : 0.0
+
+// usual % used at this time of day (30-minute steps, all loaded full days)
+var float[] slS = array.new<float>(48, 0.0)
+var int[]   slN = array.new<int>(48, 0)
+slot = int(math.floor(m18 / 30.0))
+slotEnd = m18 + tfMin >= (slot + 1) * 30
+usual = array.get(slN, slot) >= 5 ? array.get(slS, slot) / array.get(slN, slot) : na
+if ok and slotEnd and barstate.isconfirmed
+    array.set(slS, slot, array.get(slS, slot) + used)
+    array.set(slN, slot, array.get(slN, slot) + 1)
+
+// ── Sessions: share of ADR today against their own average ─────────────────
+var float[] sH = array.new<float>(4, na)
+var float[] sL = array.new<float>(4, na)
+var float[] hSum = array.new<float>(4, 0.0)
+var int[]   hCnt = array.new<int>(4, 0)
+var float usedQ1 = na               // used when London Q1 ends (01:30)
+var float asiaR = na
+var float laS = 0.0                 // summed London and Asia ranges, so one tiny Asia cannot distort the ratio
+var float laA = 0.0
+var int   laN = 0
+if newSess
+    // store the session that just ended
+    ps = nz(sess[1], -1)
+    if ps >= 0 and not na(array.get(sH, math.max(ps, 0)))
+        r = array.get(sH, ps) - array.get(sL, ps)
+        if not na(adr[1]) and adr[1] > 0
+            array.set(hSum, ps, array.get(hSum, ps) + r / adr[1] * 100.0)
+            array.set(hCnt, ps, array.get(hCnt, ps) + 1)
+        if ps == 0
+            asiaR := r
+        if ps == 1 and nz(asiaR, 0) > 0
+            laS += r
+            laA += asiaR
+            laN += 1
+    if sess == 0 or gap
+        array.fill(sH, na)
+        array.fill(sL, na)
+        usedQ1 := na
+        asiaR := na
+array.set(sH, sess, math.max(nz(array.get(sH, sess), high), high))
+array.set(sL, sess, math.min(nz(array.get(sL, sess), low), low))
+if sess == 1 and m18 < 450
+    usedQ1 := used
+
+// ── Midnight open and London path ──────────────────────────────────────────
+var float mid = na
+var int   midBar = na
+var int   pDir = 0                  // +1 London went up first · −1 down first
+var float pExt = na
+var bool  pOk = false
+var string path = ""
+if newD or (newSess and sess == 0)
+    mid := na
+    pDir := 0
+    pExt := na
+    pOk := false
+    path := ""
+if newSess and sess == 1
+    mid := open
+    midBar := bar_index
+if ok and not na(mid) and sess == 1 and not pOk
+    up = (high - mid) / adr * 100.0
+    dn = (mid - low) / adr * 100.0
+    if up >= inPathMin and (pDir != -1 or up > (mid - pExt) / adr * 100.0)
+        pExt := pDir == 1 ? math.max(pExt, high) : high
+        pDir := 1
+    else if dn >= inPathMin and (pDir != 1 or dn > (pExt - mid) / adr * 100.0)
+        pExt := pDir == -1 ? math.min(pExt, low) : low
+        pDir := -1
+    if pDir != 0 and pDir * (pExt - close) >= inPathRej / 100.0 * adr
+        pOk := true
+        path := pDir == 1 ? "up first, then rejected (OHLC, bearish day idea)" : "down first, then rejected (OLHC, bullish day idea)"
+        if aPath
+            alert("London path: " + path, alert.freq_once_per_bar_close)
+else if pOk and pDir != 0 and (pDir == 1 ? high > pExt : low < pExt)
+    path := "failed: London " + (pDir == 1 ? "high" : "low") + " " + f_px(pExt) + " was broken"
+    pDir := 0
+    if aPath
+        alert("London path " + path, alert.freq_once_per_bar_close)
+
+// ── Alerts ─────────────────────────────────────────────────────────────────
+x100 = ta.crossover(used, 100.0)
+x125 = ta.crossover(used, 125.0)
+x150 = ta.crossover(used, 150.0)
+if a100 and x100
+    alert("ADR 100% used @ " + f_px(close), alert.freq_once_per_bar_close)
+if a125 and x125
+    alert("ADR 125% used @ " + f_px(close), alert.freq_once_per_bar_close)
+if a150 and x150
+    alert("ADR 150% used @ " + f_px(close), alert.freq_once_per_bar_close)
+if aKZ and ok and f_cross(120) and used >= inKZ
+    alert("02:00 NY: " + f_p(used) + " of ADR already used", alert.freq_once_per_bar_close)
+if aNews and ok and f_cross(505) and used < 15
+    alert("Before 08:30 NY: only " + f_p(used) + " of ADR used", alert.freq_once_per_bar_close)
+
+// ══ Drawing: rebuilt on the last candle only, names on the right ════════════
+var line[]  dLin = array.new<line>()
+var label[] dLab = array.new<label>()
+var box     band = na
+var float[]  rPx = array.new<float>()
+var string[] rTx = array.new<string>()
+var color[]  rCo = array.new<color>()
+f_lv(y, x1, txt, col, sty) =>
+    array.push(dLin, line.new(x1, y, bar_index + inExt, y, xloc = xloc.bar_index, color = color.new(col, 25), width = 1, style = sty))
+    array.push(rPx, y)
+    array.push(rTx, txt)
+    array.push(rCo, col)
+if barstate.islast
+    while array.size(dLin) > 0
+        line.delete(array.pop(dLin))
+    while array.size(dLab) > 0
+        label.delete(array.pop(dLab))
+    array.clear(rPx)
+    array.clear(rTx)
+    array.clear(rCo)
+    box.delete(band)
+    band := na
+    if ok
+        if inHL
+            f_lv(dH, dBar, "day high " + f_px(dH), color.gray, line.style_solid)
+            f_lv(dL, dBar, "day low " + f_px(dL), color.gray, line.style_solid)
+        if inLevels != "Off"
+            pc = array.from(100.0, 125.0, 25.0, 50.0, 75.0, 150.0)
+            cc = array.from(c100, c125, c25, c50, c75, c150)
+            nLv = inLevels == "100% only" ? 1 : inLevels == "100% and 125%" ? 2 : 6
+            for i = 0 to nLv - 1
+                q = array.get(pc, i)
+                if inSide != "Down (from day high)"
+                    f_lv(dL + adr * q / 100.0, dBar, "ADR " + f_p(q) + " up " + f_px(dL + adr * q / 100.0), array.get(cc, i), line.style_dashed)
+                if inSide != "Up (from day low)"
+                    f_lv(dH - adr * q / 100.0, dBar, "ADR " + f_p(q) + " down " + f_px(dH - adr * q / 100.0), array.get(cc, i), line.style_dashed)
+        bA = inBandA == "Midnight open" ? mid : dO
+        bX = inBandA == "Midnight open" ? midBar : dBar
+        if inBand and not na(bA)
+            j = adr / 3.0
+            band := box.new(bX, bA + j, bar_index + inExt, bA - j, xloc = xloc.bar_index, border_color = color.new(cOr, 70), bgcolor = color.new(cOr, 93))
+            array.push(rPx, bA + j)
+            array.push(rTx, "1/3 ADR above " + (inBandA == "Midnight open" ? "MID" : "open"))
+            array.push(rCo, cOr)
+            array.push(rPx, bA - j)
+            array.push(rTx, "1/3 ADR below " + (inBandA == "Midnight open" ? "MID" : "open"))
+            array.push(rCo, cOr)
+        if inMid and not na(mid)
+            f_lv(mid, midBar, "MID " + f_px(mid), cOr, line.style_solid)
+    // names that would overlap share one label
+    nR = array.size(rPx)
+    if nR > 0
+        bool[] usedL = array.new<bool>(nR, false)
+        for i = 0 to nR - 1
+            if not array.get(usedL, i)
+                string t = array.get(rTx, i)
+                for k = 0 to nR - 1
+                    if k > i and not array.get(usedL, k) and math.abs(array.get(rPx, k) - array.get(rPx, i)) <= padV
+                        array.set(usedL, k, true)
+                        t := t + " · " + array.get(rTx, k)
+                array.push(dLab, label.new(bar_index + inExt, array.get(rPx, i), t, xloc = xloc.bar_index, style = label.style_label_left,
+                     color = color.new(color.black, 100), textcolor = array.get(rCo, i), size = size.tiny))
+
+// ══ Panel ═══════════════════════════════════════════════════════════════════
+pPos = switch inPos
+    "Top right"    => position.top_right
+    "Bottom right" => position.bottom_right
+    "Middle left"  => position.middle_left
+    "Bottom left"  => position.bottom_left
+    => position.middle_right
+var table pan = table.new(pPos, 2, 9, bgcolor = color.new(#131722, 10), frame_width = 1, frame_color = color.new(color.gray, 60))
+f_row(r, k, v, col) =>
+    table.cell(pan, 0, r, k, text_color = color.new(color.gray, 10), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(pan, 1, r, v, text_color = col, text_size = size.tiny, text_halign = text.align_left)
+f_ses(i, nm) =>
+    string t = nm + " "
+    float a = array.get(hCnt, i) >= 3 ? array.get(hSum, i) / array.get(hCnt, i) : na
+    if na(array.get(sH, i)) or not ok
+        t := t + "—" + (na(a) ? "" : " (usual " + f_p(a) + ")")
+    else
+        t := t + f_p((array.get(sH, i) - array.get(sL, i)) / adr * 100.0) + (na(a) ? "" : " (usual " + f_p(a) + ")")
+    t
+if barstate.islast and inPanel
+    cT = color.white
+    if tfMin > 60
+        f_row(0, "ADR", "use a 1H chart or lower", c100)
+    else if not ok
+        f_row(0, "ADR", "needs " + str.tostring(inDays) + " full days, has " + str.tostring(array.size(rng)), cT)
+    else
+        need  = inStopP * inTgtR
+        roomU = dL + adr - close
+        roomD = close - (dH - adr)
+        fU = roomU >= need
+        fD = roomD >= need
+        state = used < 50 ? "fresh" : used < 85 ? "moving" : used <= 100 ? "nearly used" : "over the average"
+        f_row(0, "ADR", str.tostring(adr, "0.0") + " pts, last " + str.tostring(inDays) + " full days", cT)
+        f_row(1, "Used", f_p(used) + ", " + state + (na(usual) ? "" : " · usual by now " + f_p(usual)), used < 50 ? c25 : used < 85 ? c50 : used <= 100 ? c75 : c100)
+        f_row(2, "Room left", "up " + str.tostring(math.max(roomU, 0), "0") + " pts · down " + str.tostring(math.max(roomD, 0), "0") + " pts", cT)
+        f_row(3, str.tostring(inTgtR, "#.#") + "R fits?", "needs " + str.tostring(need, "0") + " pts · long " + (fU ? "yes" : "no") + " · short " + (fD ? "yes" : "no"), cT)
+        f_row(4, "Sessions", f_ses(0, "Asia") + " · " + f_ses(1, "London"), cT)
+        f_row(5, "", f_ses(2, "NY AM") + " · " + f_ses(3, "NY PM"), cT)
+        f_row(6, "London", (laN >= 3 ? "usually " + str.tostring(laS / laA, "0.0") + "x Asia" : "not enough history") + (na(usedQ1) ? "" : " · used by 01:30: " + f_p(usedQ1)), cT)
+        f_row(7, "Path", path != "" ? path : na(mid) ? "starts at 00:00 NY" : sess == 1 ? "waiting" : "no clear London path", cT)
+        f_row(8, "Past days", nDay == 0 ? "none yet" : "over 100%: " + f_p(100.0 * n100 / nDay) + " · 125%: " + f_p(100.0 * n125 / nDay) + " · 150%: " + f_p(100.0 * n150 / nDay) + " of " + str.tostring(nDay) + " days", cT)

@@ -55,7 +55,7 @@ cShf  = #60A5FA
 
 // ── NY time ─────────────────────────────────────────────────────────────────
 nyMin   = hour(time, NY) * 60 + minute(time, NY)
-nyDow   = dayofweek(time, NY)
+nyDow   = dayofweek(time + 6 * 3600000, NY)            // trading day starts 18:00 NY
 m18     = (nyMin - 1080 + 1440) % 1440
 sess    = int(math.floor(m18 / 360.0))                 // 0 Asia · 1 London · 2 NY AM · 3 NY PM
 qtr     = int(math.floor((m18 % 360) / 90.0)) + 1
@@ -274,7 +274,6 @@ shLo = ta.lowest(low, inShBars)
 wiHi = ta.highest(high, inOCMin)
 wiLo = ta.lowest(low, inOCMin)
 padV = nz((ta.highest(high, 200) - ta.lowest(low, 200)) * 0.006, syminfo.mintick * 10)
-name = dir == 1 ? "MMBM" : "MMSM"
 
 f_text(x, y, txt, col, up) =>
     label.new(x, y, txt, xloc = xloc.bar_index, style = up ? label.style_label_down : label.style_label_up,
@@ -306,6 +305,8 @@ if st == 1
         box.set_bottom(ocBox, ocB)
         box.set_right(ocBox, bar_index)
 
+name = dir == 1 ? "MMBM" : "MMSM"
+
 // ── Stage 2: leg out, shelves, sweep, CISD ─────────────────────────────────
 if st == 2
     if (dir == 1 and close > ocT) or (dir == -1 and close < ocB) or (not swOn and bar_index - ocEnd > inLife)
@@ -335,7 +336,7 @@ if st == 2
                 swExt := ext
                 poi := ""
             else if not str.contains(swName, hit)
-                swName := f_join(swName, hit)
+                swName := str.contains(hit, swName) ? hit : f_join(swName, hit)
         if swOn
             if (dir == 1 ? ext <= swExt : ext >= swExt)
                 swExt := ext

@@ -6,7 +6,7 @@ The indicators now read the chart well. What is missing is proof that the setups
 - [ ] Confirm all six in TradingView on NAS100 5m
 - [x] Add a "Tuesday to Thursday only" switch to #5
 - [x] Shorten #5's alert to one line: `LONG 27850 | SL 27828 | TP 27960 | 0.9 lots`
-- [ ] Connect or remove the settings in #2 that do nothing yet: OB lookback, displacement bars, EQ lookback, IFVG extend
+- [x] Connect the settings in #2 that did nothing: OB lookback, displacement bars, EQ lookback, IFVG extend
 
 ## Stage 2: Find the edge
 - [x] Study London trades by day type, range used and what was swept

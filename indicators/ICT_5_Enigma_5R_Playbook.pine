@@ -12,11 +12,11 @@ NY = "America/New_York"
 
 // ── Settings ────────────────────────────────────────────────────────────────
 inHunt     = input.bool(true, "5R hunt: London only, target 5R", group = "5R hunt", tooltip = "On: plans only from 01:30 to 04:30 NY with a 5R target. It overrides 'Plan only in' and 'Trade management'. Off: those settings apply again.")
-inStyle    = input.string("Bank early (more wins)", "Hunt style", options = ["Bank early (more wins)", "All or nothing (more R)"], group = "5R hunt", tooltip = "Bank early: close 70% at 0.6R, leave the stop where it is, the last 30% runs to 5R. All or nothing: the whole position runs to 5R or the stop. The first wins more often, the second makes more in the 3-year test.")
+inStyle    = input.string("High win rate: 80% off at 0.4R", "Hunt style", options = ["High win rate: 80% off at 0.4R", "Balanced: 70% off at 0.6R", "All or nothing: full 5R"], group = "5R hunt", tooltip = "Same entry and stop, three ways to take profit. In the first two the stop stays where it is and the rest of the position runs to 5R. The first wins most often, the last makes the most R in the 3-year test. A higher win rate does not mean more money.")
 inSetup    = input.string("Big sweep, enter at the CISD close", "Hunt setup", options = ["Big sweep, enter at the CISD close", "Any sweep, enter at the FVG"], group = "5R hunt", tooltip = "Big sweep: London takes the Asia or previous-day high/low, then a candle closes back through the open of the run that made the extreme, and the move from the wick is bigger than the leg size below. Entry = that close, stop = beyond the wick. Any sweep: the older FVG setup.")
 inLeg      = input.float(10, "Big sweep: min move from the wick (% of ADR)", minval = 0, maxval = 50, step = 1, group = "5R hunt")
 inDays     = input.bool(true, "Tuesday to Thursday only", group = "5R hunt")
-inSkipG    = input.bool(true, "Skip reversals inside a 1H/4H FVG (experimental)", group = "5R hunt", tooltip = "In the 3-year Nasdaq test these trades lost money in London, Tuesday to Thursday. It did not hold in other sessions or markets, so treat it as a trial.")
+inSkipG    = input.bool(true, "FVG setup: skip reversals inside a 1H/4H FVG", group = "5R hunt", tooltip = "Only used with the setup 'Any sweep, enter at the FVG'. In the 3-year Nasdaq test these trades lost money in London, Tuesday to Thursday. It did not hold in other sessions or markets, so treat it as a trial.")
 inMinStop  = input.float(5, "Min stop size (points, 0 = off)", minval = 0, step = 1, group = "5R hunt", tooltip = "A tiny stop means a huge position, and spread or slippage eats the trade.")
 
 inRiskMode = input.string("% of account", "Risk type", options = ["% of account", "Fixed amount"], group = "Risk")
@@ -25,6 +25,7 @@ inRiskPct  = input.float(1.0, "Risk % per trade", minval = 0.05, maxval = 10, st
 inRiskFix  = input.float(50, "Fixed risk per trade", minval = 0, step = 10, group = "Risk")
 inPtVal    = input.float(1.0, "Value of 1 point for 1 lot", minval = 0.0001, step = 0.1, group = "Risk", tooltip = "Check the contract details of your broker or prop firm. If 1 lot of NAS100 makes 1 dollar when price moves 1.0, use 1. If it makes 20, use 20.")
 inLotStep  = input.float(0.01, "Smallest lot step", minval = 0.0001, step = 0.01, group = "Risk")
+inCost     = input.float(1.5, "Cost per trade (points)", minval = 0, step = 0.1, group = "Risk", tooltip = "Spread plus commission in points. Used for the record in the panel, so wins and losses are counted after costs.")
 inMaxTr    = input.int(2, "No new plan after (filled trades per day)", minval = 1, maxval = 20, group = "Risk")
 
 inManE     = input.float(0, "Manual entry (0 = automatic)", minval = 0, step = 0.1, group = "Manual plan", tooltip = "Fill in entry AND stop to replace the automatic plan. Stop below entry = long, above = short.")
@@ -68,14 +69,16 @@ a3 = input.bool(true,  "Alert: stop / break-even hit",  group = "Alerts")
 a4 = input.bool(true,  "Alert: partial level reached",  group = "Alerts")
 a5 = input.bool(true,  "Alert: target reached",         group = "Alerts")
 a7 = input.bool(true,  "Alert: cancel the waiting order", group = "Alerts", tooltip = "Fires when a waiting entry is replaced, expires or is no longer valid, so you can delete the order in cTrader.")
+a8 = input.bool(true,  "Alert: close the rest at day end (16:45 NY)", group = "Alerts")
 a6 = input.bool(false, "Alert: London prime opens (02:00 NY)", group = "Alerts")
 
 // what is really used: the hunt overrides the trade management inputs
 uTgt  = inHunt ? 5.0 : inTgtR
 big   = inHunt and inSetup == "Big sweep, enter at the CISD close"
-bank  = inHunt and inStyle == "Bank early (more wins)"
-uBeR  = bank ? 0.6 : inHunt ? 999.0 : inBeR      // 999 = never
-uPart = bank ? 70.0 : inHunt ? 0.0 : inPart
+bank  = inHunt and inStyle != "All or nothing: full 5R"
+hiWin = bank and inStyle == "High win rate: 80% off at 0.4R"
+uBeR  = hiWin ? 0.4 : bank ? 0.6 : inHunt ? 999.0 : inBeR      // 999 = never
+uPart = hiWin ? 80.0 : bank ? 70.0 : inHunt ? 0.0 : inPart
 uBeOn = not inHunt and inBeOn
 maxR  = uPart > 0 and uBeR < uTgt ? uPart / 100.0 * uBeR + (1 - uPart / 100.0) * uTgt : uTgt
 
@@ -403,9 +406,11 @@ if newTD
     nCisd := 0
 if hitLo != "" or hitHi != ""
     lastSw := (hitLo != "" and hitHi != "" ? f_join(hitLo, hitHi) : hitLo + hitHi) + " @ " + nyClock
-if fire != 0
+trig = big ? bFire : fire
+trSw = big ? bFrom : fSw
+if trig != 0
     nCisd += 1
-    lastCi := (fire == 1 ? "▲ " : "▼ ") + nyClock + (fSw != "" ? " after " + fSw : "")
+    lastCi := (trig == 1 ? "▲ " : "▼ ") + nyClock + (trSw != "" ? " after " + trSw : "")
 
 // ══ Plan ════════════════════════════════════════════════════════════════════
 // 0 none · 1 CISD, waiting for an entry zone · 2 entry waiting · 3 in trade
@@ -428,6 +433,11 @@ var int    nWin = 0
 var int    nBe = 0
 var int    nLos = 0
 var float  sumR = 0.0
+var float  topR = 0.0                // best total so far
+var float  dropR = 0.0               // worst drop from a best total
+var int    n5 = 0                    // full targets hit
+var int    lossRun = 0
+var int    lossMax = 0
 var string note = "—"
 var line   lE = na
 var line   lS = na
@@ -467,8 +477,8 @@ if newTD and ps > 0
         note := "plan expired at day end"
 
 // a waiting plan is replaced by a new CISD, a running trade is not
-take = not big and fire != 0 and dayOk and not (inSkipG and fGap)
-if not big and fire != 0 and not take and ps == 0
+take = barstate.isconfirmed and not big and fire != 0 and dayOk and not (inSkipG and fGap)
+if barstate.isconfirmed and not big and fire != 0 and not take and ps == 0
     note := dayOk ? "CISD skipped: inside a 1H/4H FVG" : "CISD skipped: not Tuesday to Thursday"
 // (unless this same candle already filled the waiting entry: that trade is real and must count)
 filledNow = ps == 2 and (pDir == 1 ? low <= pE : high >= pE)
@@ -497,6 +507,10 @@ if not drop and na(res) and take and ps < 3 and not filledNow and not manual and
 if ps > 0 and ps < 3 and bar_index > pBar and not drop and (pDir == 1 ? low <= pS : high >= pS) and not (ps == 2 and (pDir == 1 ? low <= pE : high >= pE))
     drop := true
     note := "stop level broken before entry"
+
+// the test closes a running trade at the end of the day: say so 15 minutes before the 17:00 NY break
+if ps == 3 and na(res) and a8 and nyMin < 1005 and hour(time_close, NY) * 60 + minute(time_close, NY) >= 1005
+    alert("Plan: the day is ending, close what is still open", alert.freq_once_per_bar_close)
 
 // running trade: the stop counts first when one candle touches both
 if ps == 3 and na(res) and bar_index > pFill
@@ -544,12 +558,12 @@ if ps == 2 and not drop
         note := "entry not touched in time"
 
 // hunt mode: an entry not filled when the London window closes is cancelled
-if inHunt and (ps == 1 or ps == 2) and not drop and na(res) and inLon and hour(time_close, NY) * 60 + minute(time_close, NY) >= 270
+if inHunt and (ps == 1 or ps == 2) and not drop and na(res) and (not inLon or hour(time_close, NY) * 60 + minute(time_close, NY) >= 270)
     drop := true
     note := "London window closed, no entry"
 
 // big sweep: entry at this close. FVG setup: same rule as #4 (FVG of the reversal leg, or an opposite FVG it closed through)
-newBig = big and bFire != 0 and ps == 0 and m18 + timeframe.in_seconds() / 60 < 630 and not drop and na(res) and not manual and nTr < inMaxTr
+newBig = barstate.isconfirmed and big and bFire != 0 and ps == 0 and m18 + timeframe.in_seconds() / 60 < 630 and not drop and na(res) and not manual and nTr < inMaxTr
 if newBig
     ps := 1
     pDir := bFire
@@ -560,7 +574,7 @@ if newBig
     pE := na
     pHalf := false
     pTime := nyClock
-if ps == 1 and not drop
+if ps == 1 and not drop and barstate.isconfirmed
     float e = na
     if newBig
         e := close
@@ -598,16 +612,22 @@ if ps == 1 and not drop
         note := "CISD without an entry FVG"
 
 if not na(res)
-    sumR += res
-    sumDay += newTD ? 0.0 : res      // a day-end close belongs to the day that just finished
-    nWin += res > 0 ? 1 : 0
+    net = res - inCost / pRisk
+    sumR += net
+    topR := math.max(topR, sumR)
+    dropR := math.max(dropR, topR - sumR)
+    n5 += note == "target hit" ? 1 : 0
+    lossRun := net < 0 and res != 0 ? lossRun + 1 : 0
+    lossMax := math.max(lossMax, lossRun)
+    sumDay += newTD ? 0.0 : net      // a day-end close belongs to the day that just finished
+    nWin += net > 0 ? 1 : 0
     nBe += res == 0 ? 1 : 0
-    nLos += res < 0 ? 1 : 0
+    nLos += net <= 0 and res != 0 ? 1 : 0
     note := note + " " + (res > 0 ? "+" : "") + str.tostring(res, "0.0#") + "R"
     label.new(bar_index, pDir == 1 ? high : low, (res > 0 ? "+" : "") + str.tostring(res, "0.0#") + "R", xloc = xloc.bar_index,
          style = pDir == 1 ? label.style_label_down : label.style_label_up, color = color.new(res > 0 ? cBuy : res < 0 ? cSell : color.gray, 25),
          textcolor = color.white, size = size.tiny)
-if drop and not na(pE) and ps < 3 and a7
+if drop and ps == 2 and a7
     alert("CANCEL the waiting order @ " + f_px(pE) + " (" + note + ")", alert.freq_once_per_bar_close)
 if drop or not na(res)
     line.delete(lE)
@@ -669,7 +689,7 @@ pPos = switch inPos
     "Middle right" => position.middle_right
     "Bottom right" => position.bottom_right
     => position.middle_left
-var table pan = table.new(pPos, 2, 13, bgcolor = color.new(#131722, 10), frame_width = 1, frame_color = color.new(color.gray, 60))
+var table pan = table.new(pPos, 2, 14, bgcolor = color.new(#131722, 10), frame_width = 1, frame_color = color.new(color.gray, 60))
 f_row(r, k, v, col) =>
     table.cell(pan, 0, r, k, text_color = color.new(color.gray, 10), text_size = size.tiny, text_halign = text.align_left)
     table.cell(pan, 1, r, v, text_color = col, text_size = size.tiny, text_halign = text.align_left)
@@ -694,7 +714,7 @@ if barstate.islast
         d  = manual ? mDir : pDir
         e  = manual ? inManE : pE
         rk = manual ? mRisk : pRisk
-        f_row(6, "Plan", manual ? (d == 1 ? "manual LONG" : "manual SHORT") : ps == 0 ? (nTr >= inMaxTr ? "done for today (" + str.tostring(nTr) + " trades)" : (bank ? "5R hunt, bank early: " : inHunt ? "5R hunt: " : "") + (not dayOk ? "no trades today" : timeOk ? "window open, waiting for a " + (big ? "big sweep" : "CISD") : "waiting for the window")) : (d == 1 ? "LONG " : "SHORT ") + pTime + " NY · " + (ps == 1 ? "waiting for an FVG" : ps == 2 ? "waiting for the entry" : "in trade " + (d * (close - e) / rk >= 0 ? "+" : "") + str.tostring(d * (close - e) / rk, "0.0") + "R"), d == 1 and pOn ? cBuy : d == -1 and pOn ? cSell : cT)
+        f_row(6, "Plan", manual ? (d == 1 ? "manual LONG" : "manual SHORT") : ps == 0 ? (nTr >= inMaxTr ? "done for today (" + str.tostring(nTr) + " trades)" : (inHunt ? "5R hunt: " : "") + (not dayOk ? "no trades today" : timeOk ? "window open, waiting for a " + (big ? "big sweep" : "CISD") : "waiting for the window")) : (d == 1 ? "LONG " : "SHORT ") + pTime + " NY · " + (ps == 1 ? "waiting for an FVG" : ps == 2 ? "waiting for the entry" : "in trade " + (d * (close - e) / rk >= 0 ? "+" : "") + str.tostring(d * (close - e) / rk, "0.0") + "R"), d == 1 and pOn ? cBuy : d == -1 and pOn ? cSell : cT)
         float near = na
         string rm = "—"
         string sz = "—"
@@ -708,9 +728,10 @@ if barstate.islast
             sz := lots <= 0 ? "too small for 1 lot step, stop is too wide" : str.tostring(lots, "#.####") + " lots · risk " + f_money(lots * rk * inPtVal) + " · " + (uPart > 0 and uBeR < uTgt ? "best case " : "") + str.tostring(maxR, "0.0#") + "R = " + f_money(lots * rk * inPtVal * maxR)
         f_row(7, "First level", rm, cT)
         f_row(8, "Size", sz, cT)
-        f_row(9, "Today", str.tostring(nTr) + "/" + str.tostring(inMaxTr) + " plan trades · " + (sumDay > 0 ? "+" : "") + str.tostring(sumDay, "0.0#") + "R · " + str.tostring(nCisd) + " CISDs", cT)
+        f_row(9, "Today", str.tostring(nTr) + "/" + str.tostring(inMaxTr) + " plan trades · " + (sumDay > 0 ? "+" : "") + str.tostring(sumDay, "0.0#") + "R · " + str.tostring(nCisd) + (big ? " big sweeps" : " CISDs"), cT)
         f_row(10, "Last", note, cT)
-        f_row(11, "Record", nWin + nBe + nLos == 0 ? "none yet" : str.tostring(nWin) + "W " + str.tostring(nBe) + "BE " + str.tostring(nLos) + "L (" + str.tostring(100.0 * nWin / (nWin + nBe + nLos), "0") + "% wins) · " + (sumR > 0 ? "+" : "") + str.tostring(sumR, "0.0") + "R on this chart", cT)
+        f_row(11, "Record", nWin + nBe + nLos == 0 ? "none yet" : str.tostring(nWin) + "W " + str.tostring(nBe) + "BE " + str.tostring(nLos) + "L (" + str.tostring(100.0 * nWin / (nWin + nBe + nLos), "0") + "% wins) · " + (sumR > 0 ? "+" : "") + str.tostring(sumR, "0.0") + "R after costs", cT)
+        f_row(12, "Detail", str.tostring(n5) + " full targets · longest losing run " + str.tostring(lossMax) + " · worst drop " + str.tostring(dropR, "0.0") + "R", cT)
     evN = array.from(evN1, evN2, evN3, evN4)
     evT = array.from(evT1, evT2, evT3, evT4)
     string ev = ""
@@ -720,4 +741,4 @@ if barstate.islast
         tm = array.get(evT, i)
         if array.get(evN, i) != "" and (f_day(tm) == f_day(time) or (tm > time and tm - time <= 3 * 86400000))
             ev := f_join(ev, array.get(evN, i) + " " + (f_day(tm) == f_day(time) ? "today " : str.format_time(tm, "EEE ", NY)) + str.format_time(tm, "HH:mm", NY))
-    f_row(12, "News", ev == "" ? "nothing entered for the next 3 days" : ev, ev == "" ? cT : cBe)
+    f_row(13, "News", ev == "" ? "nothing entered for the next 3 days" : ev, ev == "" ? cT : cBe)

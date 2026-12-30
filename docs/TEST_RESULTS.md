@@ -48,19 +48,24 @@ An earlier version of this page said the first hunt setup made +72R in 199 trade
 
 | Nasdaq, after 1.5 points of cost | Trades | Wins | Result | Worst drop |
 |---|---:|---:|---:|---:|
-| **Bank early** (70% off at 0.6R, rest to 5R) | 170 | 64% | +23R | 10R |
-| **All or nothing** (full 5R hit 22% of the time) | 170 | 28% | +85R | 16R |
+| **High win rate**, the default (80% off at 0.4R, rest to 5R) | 168 | 71% | +11R | 6R |
+| **Balanced** (70% off at 0.6R, rest to 5R) | 168 | 63% | +23R | 10R |
+| **All or nothing** (full 5R hit 22% of the time) | 168 | 29% | +87R | 16R |
 
 ![5R hunt over three years](5r-hunt-test.png)
 
-All or nothing by test year (December to November): +33R, +24R, +28R. The third year was not used to choose the setup. At 3.5 points of cost: +77R. Longest losing streak: 15.
+All or nothing by test year (December to November): +33R, +27R, +28R. The third year was not used to choose the setup. At 3.5 points of cost: +79R. Longest losing streak: 15.
+
+High win rate by test year: 63%, 77% and 72% wins, for -1R, +7R and +5R. At 3.5 points of cost only +3R is left. Longest losing streak: 5.
 
 ### Why it is not proven
 - 783 variants were tried on the first two years, so some of the result is luck.
 - **The same rules lost money on US500 (-4R) and US30 (-24R).**
 - The leg size matters: at 11% instead of 10%, the average on the first two years fell from +0.54R to +0.31R.
-- Without its ten best trades, all or nothing made +35R.
-- A 60% win rate with the full position held to 5R was not found in any variant. Banking early wins often because its first target is close, not because the entries are better.
+- Without its ten best trades, all or nothing made +38R.
+- No variant came near a 60% win rate with the full position held to 5R. The 71% comes from a close first target: a coin-flip entry also reaches 0.4R before the stop about 71% of the time. The possible edge is the runner, which reached 5R in 22% of trades against about 17% by chance.
+- With 168 trades, the true value of the +11R could be anywhere from -10R to +33R.
+- Two extra filters (a fast reversal, and entry in the discount or premium half of the previous-day range, both with a stop of at most 16% of ADR) won 81% on the first two years, then 70% and 63% on the third. They were left out.
 
 ### What did not help
 OTE, order block, deep FVG and 03:00-04:00 "silver bullet" entries, SMT, EMA alignment, trading with the higher timeframe trend, and skipping AMDX days.

@@ -30,7 +30,7 @@ inSideFacts = input.bool(true, "Show side facts (below/above MID)", group = "Pri
 inM15       = input.bool(true, "Show M15 liquidity (secondary)", group = "Secondary levels — dashed")
 inM5EQ      = input.bool(true, "Show M5 EQH/EQL (secondary)",    group = "Secondary levels — dashed")
 inEqTol     = input.float(0.03, "EQ tolerance (%)", step = 0.01, group = "Secondary levels — dashed")
-inEqLook    = input.int(20, "EQ lookback", group = "Secondary levels — dashed")
+inEqLook    = input.int(20, "EQ lookback", minval = 1, group = "Secondary levels — dashed")
 
 inORG       = input.bool(true, "Show ORG",  group = "Gaps")
 inNDOG      = input.bool(true, "Show NDOG", group = "Gaps")
@@ -44,10 +44,10 @@ inOB        = input.bool(true, "Show Order Blocks",  group = "PD arrays")
 inFVG       = input.bool(true, "Show FVG",           group = "PD arrays")
 inIFVG      = input.bool(true, "Show IFVG",          group = "PD arrays")
 inBRK       = input.bool(true, "Show Breakers",      group = "PD arrays")
-inOBLook    = input.int(60,   "OB lookback",              group = "PD arrays")
+inOBLook    = input.int(60,   "OB lookback",              minval = 1, group = "PD arrays", tooltip = "Bars an order block stays usable. Older ones can no longer turn into a breaker, and a far-right block stops extending.")
 inObCtx     = input.int(12,   "OB context lookback (FVG gate)", group = "PD arrays")
 inObMaxSz   = input.float(40, "OB max size (% of DR height)", step = 1, group = "PD arrays")
-inDispBars  = input.int(3,    "Displacement min bars",     group = "PD arrays")
+inDispBars  = input.int(1,    "Displacement min bars",     minval = 1, maxval = 10, group = "PD arrays", tooltip = "Same-direction candles needed right after the order block candle. 1 = the next candle alone.")
 inMinFvg    = input.float(0.02, "Min FVG size (%)", step = 0.01, group = "PD arrays")
 inMaxFvg    = input.float(30, "Max FVG size (% of DR height)", step = 1, group = "PD arrays")
 inFvgBody   = input.bool(false, "FVG use body wick mode", group = "PD arrays")
@@ -451,6 +451,9 @@ m5hNew = f_fresh(m5h)
 m5lNew = f_fresh(m5l)
 var float lastPH = na
 var float lastPL = na
+var int lastPHt = na
+var int lastPLt = na
+eqSpan = inEqLook * 300000     // EQ lookback in M5 candles, as milliseconds
 var line[] eqLines = array.new<line>()
 var string[] eqNames = array.new<string>()
 f_eq(price, txt) =>
@@ -460,17 +463,19 @@ f_eq(price, txt) =>
     if array.size(eqLines) > 8
         line.delete(array.shift(eqLines)), array.shift(eqNames)
 if inM5EQ and m5hNew
-    if not na(lastPH) and lastPH > 0 and math.abs(m5h - lastPH) / lastPH * 100.0 <= inEqTol
+    if not na(lastPH) and lastPH > 0 and time - lastPHt <= eqSpan and math.abs(m5h - lastPH) / lastPH * 100.0 <= inEqTol
         f_eq((m5h + lastPH) / 2.0, "EQH")
         lastPH := na
     else
         lastPH := m5h
+        lastPHt := time
 if inM5EQ and m5lNew
-    if not na(lastPL) and lastPL > 0 and math.abs(m5l - lastPL) / lastPL * 100.0 <= inEqTol
+    if not na(lastPL) and lastPL > 0 and time - lastPLt <= eqSpan and math.abs(m5l - lastPL) / lastPL * 100.0 <= inEqTol
         f_eq((m5l + lastPL) / 2.0, "EQL")
         lastPL := na
     else
         lastPL := m5l
+        lastPLt := time
 
 // ══ ORG / NDOG / NWOG ═══════════════════════════════════════════════════════
 var float orgClose = na
@@ -614,52 +619,66 @@ f_tag(x, y, txt, col, up) =>
     array.push(tagLabs, lb)
     if array.size(tagLabs) > 30
         label.delete(array.shift(tagLabs))
+var label[] factLabs = array.new<label>()
+f_fact(lb) =>
+    array.push(factLabs, lb)
+    if array.size(factLabs) > 30
+        label.delete(array.shift(factLabs))
 f_ext(mode) => mode == "Far right" ? extend.right : extend.none
 
 // OB detection: opposing candle + displacement ≥1.5× its range within inDispBars
 avgBody = ta.sma(math.abs(close - open), 20)
+var int upN = 0
+var int dnN = 0
+upN := close > open ? upN + 1 : 0
+dnN := close < open ? dnN + 1 : 0
+obO = open[inDispBars]
+obC = close[inDispBars]
+obH = high[inDispBars]
+obL = low[inDispBars]
+legO = open[inDispBars - 1]
 if inOB and not na(avgBody) and avgBody > 0
     // bullish OB = prior red candle before strong up displacement
-    if close > open and close[1] < open[1] and bar_index >= 2
-        obRange = high[1] - low[1]
-        dispOk = (close - low[1]) >= 1.5 * obRange and math.abs(close - open) > 1.2 * avgBody
-        if obRange > 0 and (dispOk or (not inStrict and close > high[1]))
-            locOk = na(rngH) or low[1] < (rngH + rngL) / 2.0   // Discount only
+    if upN == inDispBars and obC < obO and bar_index > inDispBars
+        obRange = obH - obL
+        dispOk = (close - obL) >= 1.5 * obRange and math.abs(close - legO) > 1.2 * avgBody
+        if obRange > 0 and (dispOk or (not inStrict and close > obH))
+            locOk = na(rngH) or obL < (rngH + rngL) / 2.0   // Discount only
             obGood = dispOk and locOk and (rngH - nz(rngL, rngH)) > 0 and obRange <= inObMaxSz / 100.0 * (rngH - rngL)
             if obGood or not inStrict
-                b = box.new(left = bar_index - 1, top = high[1], right = bar_index + 5, bottom = low[1],
+                b = box.new(left = bar_index - inDispBars, top = obH, right = bar_index + 5, bottom = obL,
                      border_color = color.new(cObBull, obGood ? 10 : 55), bgcolor = color.new(cObBull, obGood ? 72 : 88),
                      text = "OB", text_color = color.new(cObBull, 0), text_size = size.tiny, text_halign = text.align_left)
                 if inObExt == "Far right"
                     box.set_right(b, bar_index), box.set_extend(b, extend.right)
-                array.push(obB, b), array.push(obT, high[1]), array.push(obBt, low[1])
-                array.push(obBar, bar_index - 1), array.push(obBull, true), array.push(obStr, obGood)
-                obCEl = line.new(bar_index - 1, (high[1] + low[1]) / 2.0, bar_index + 5, (high[1] + low[1]) / 2.0,
+                array.push(obB, b), array.push(obT, obH), array.push(obBt, obL)
+                array.push(obBar, bar_index - inDispBars), array.push(obBull, true), array.push(obStr, obGood)
+                obCEl = line.new(bar_index - inDispBars, (obH + obL) / 2.0, bar_index + 5, (obH + obL) / 2.0,
                      xloc = xloc.bar_index, color = color.new(cObBull, 0), width = 1, extend = inObExt == "Far right" ? extend.right : extend.none)
                 array.push(obCE, obCEl)
                 if inCELabel
-                    label.new(bar_index - 1, (high[1] + low[1]) / 2.0, "CE", xloc = xloc.bar_index, style = label.style_none, textcolor = color.new(cObBull, 0), size = size.tiny)
+                    label.new(bar_index - inDispBars, (obH + obL) / 2.0, "CE", xloc = xloc.bar_index, style = label.style_none, textcolor = color.new(cObBull, 0), size = size.tiny)
                 f_delOldestOB()
     // bearish OB = prior green candle before strong down displacement
-    if close < open and close[1] > open[1] and bar_index >= 2
-        obRange = high[1] - low[1]
-        dispOk = (high[1] - close) >= 1.5 * obRange and math.abs(close - open) > 1.2 * avgBody
-        if obRange > 0 and (dispOk or (not inStrict and close < low[1]))
-            locOk = na(rngH) or low[1] > (rngH + rngL) / 2.0   // Premium only
+    if dnN == inDispBars and obC > obO and bar_index > inDispBars
+        obRange = obH - obL
+        dispOk = (obH - close) >= 1.5 * obRange and math.abs(close - legO) > 1.2 * avgBody
+        if obRange > 0 and (dispOk or (not inStrict and close < obL))
+            locOk = na(rngH) or obL > (rngH + rngL) / 2.0   // Premium only
             obGood = dispOk and locOk and (rngH - nz(rngL, rngH)) > 0 and obRange <= inObMaxSz / 100.0 * (rngH - rngL)
             if obGood or not inStrict
-                b = box.new(left = bar_index - 1, top = high[1], right = bar_index + 5, bottom = low[1],
+                b = box.new(left = bar_index - inDispBars, top = obH, right = bar_index + 5, bottom = obL,
                      border_color = color.new(cObBear, obGood ? 10 : 55), bgcolor = color.new(cObBear, obGood ? 72 : 88),
                      text = "OB", text_color = color.new(cObBear, 0), text_size = size.tiny, text_halign = text.align_left)
                 if inObExt == "Far right"
                     box.set_right(b, bar_index), box.set_extend(b, extend.right)
-                array.push(obB, b), array.push(obT, high[1]), array.push(obBt, low[1])
-                array.push(obBar, bar_index - 1), array.push(obBull, false), array.push(obStr, obGood)
-                obCEl = line.new(bar_index - 1, (high[1] + low[1]) / 2.0, bar_index + 5, (high[1] + low[1]) / 2.0,
+                array.push(obB, b), array.push(obT, obH), array.push(obBt, obL)
+                array.push(obBar, bar_index - inDispBars), array.push(obBull, false), array.push(obStr, obGood)
+                obCEl = line.new(bar_index - inDispBars, (obH + obL) / 2.0, bar_index + 5, (obH + obL) / 2.0,
                      xloc = xloc.bar_index, color = color.new(cObBear, 0), width = 1, extend = inObExt == "Far right" ? extend.right : extend.none)
                 array.push(obCE, obCEl)
                 if inCELabel
-                    label.new(bar_index - 1, (high[1] + low[1]) / 2.0, "CE", xloc = xloc.bar_index, style = label.style_none, textcolor = color.new(cObBear, 0), size = size.tiny)
+                    label.new(bar_index - inDispBars, (obH + obL) / 2.0, "CE", xloc = xloc.bar_index, style = label.style_none, textcolor = color.new(cObBear, 0), size = size.tiny)
                 f_delOldestOB()
 
 // FVG detection (3-candle) with OB-in-presence gate
@@ -736,6 +755,13 @@ if inFVG and bar_index >= 2
                  border_color = color.new(color.gray, 60), bgcolor = color.new(color.gray, 94),
                  text = "no OB context", text_color = color.new(color.gray, 30), text_size = size.tiny, text_halign = text.align_left)
 
+f_ifvgExt(b, ce) =>
+    if inIfvgExt == "Far right"
+        box.set_right(b, bar_index), box.set_extend(b, extend.right)
+        line.set_x2(ce, bar_index), line.set_extend(ce, extend.right)
+    else if inFvgExt == "Far right"
+        box.set_right(b, bar_index + 5), box.set_extend(b, extend.none)
+        line.set_x2(ce, bar_index + 5), line.set_extend(ce, extend.none)
 // FVG lifecycle: CE (dashed), touch ▲/▼ (max 3), tap → IFVG flip, fill → fade
 if array.size(fvgB) > 0
     for i = 0 to array.size(fvgB) - 1
@@ -761,6 +787,7 @@ if array.size(fvgB) > 0
                 box.set_text(b, "IFVG " + nyStamp() + (cisdOk ? " +CISD" : ""))
                 box.set_text_color(b, color.new(cIfgBear, 0))
                 array.set(fvgState, i, 2)
+                f_ifvgExt(b, array.get(fvgCE, i))
                 if array.get(fvgStr, i)
                     lastAction := "IFVG flip bear @ " + str.tostring(bt, format.mintick)
                     nextTarget := "target: opposite ERL"
@@ -773,6 +800,7 @@ if array.size(fvgB) > 0
                 box.set_text(b, "IFVG " + nyStamp() + (cisdOk ? " +CISD" : ""))
                 box.set_text_color(b, color.new(cIfgBull, 0))
                 array.set(fvgState, i, 2)
+                f_ifvgExt(b, array.get(fvgCE, i))
                 if array.get(fvgStr, i)
                     lastAction := "IFVG flip bear→bull @ " + str.tostring(tp, format.mintick)
                     nextTarget := "target: opposite ERL"
@@ -781,6 +809,9 @@ if array.size(fvgB) > 0
             // fill → fade
             if array.get(fvgState, i) != 2 and ((bull and close < bt) or (not bull and close > tp))
                 array.set(fvgState, i, 3)
+                if inFvgExt == "Far right"
+                    box.set_extend(b, extend.none), box.set_right(b, bar_index)
+                    line.set_extend(array.get(fvgCE, i), extend.none), line.set_x2(array.get(fvgCE, i), bar_index)
                 if inFadeFvg
                     box.set_bgcolor(b, color.new(bull ? cFvgBull : cFvgBear, 95))
 
@@ -793,6 +824,10 @@ if inBRK and array.size(obB) > 0
         tp = array.get(obT, i)
         bull = array.get(obBull, i)
         violated = bull ? (close < bt and close < open) : (close > tp and close > open)
+        // a far-right block stops extending once it is broken or older than the lookback
+        if inObExt == "Far right" and (violated or bar_index - array.get(obBar, i) == inOBLook + 1)
+            box.set_extend(b, extend.none), box.set_right(b, bar_index)
+            line.set_extend(array.get(obCE, i), extend.none), line.set_x2(array.get(obCE, i), bar_index)
         if violated
             // FVG present within distance + overlap
             fvgOk = false
@@ -804,7 +839,7 @@ if inBRK and array.size(obB) > 0
                         if array.get(fvgStr, j)
                             fvgPass := true
             brkGood = array.get(obStr, i) and fvgPass
-            if (brkGood or (fvgOk and not inStrict)) and cisRecent
+            if (brkGood or (fvgOk and not inStrict)) and cisRecent and bar_index - array.get(obBar, i) <= inOBLook
                 col = bull ? cBrkBear : cBrkBull   // failed bullish OB = bearish breaker
                 nb = box.new(left = array.get(obBar, i), top = tp, right = bar_index + 5, bottom = bt,
                      border_color = color.new(col, 10), border_style = line.style_dashed,
@@ -863,20 +898,20 @@ f_fvgNear(wantBull) =>
 // BREAK fact lands on the 2nd candle (reports held / re-entered)
 if fBar == bar_index - 1 and not na(fLvl)
     held = fDir == 1 ? close > fLvl : close < fLvl
-    label.new(bar_index, fDir == 1 ? high + pad() : low - pad(),
+    f_fact(label.new(bar_index, fDir == 1 ? high + pad() : low - pad(),
          "2nd candle: " + (held ? "held" : "re-entered") + " · FVG " +
          (f_fvgNear(fDir == 1) ? "yes" : "no") + " · " + ((fDir == 1) == htfUp ? "with HTF draw" : "against HTF draw"),
          xloc = xloc.bar_index, style = label.style_none,
-         textcolor = color.new(color.white, 45), size = size.tiny)
+         textcolor = color.new(color.white, 45), size = size.tiny))
     fBar := -9999
 f_drawFact(kind, dir, yP) =>
     // FVG signature: BREAK wants same-direction FVG; SWEEP wants opposite (rejection leg)
     fvgWantBull = kind == "BREAK" ? dir == 1 : dir != 1
     htf = (dir == 1) == htfUp ? "with HTF draw" : "against HTF draw"
-    label.new(bar_index, yP, "2nd candle: " + (kind == "SWEEP" ? "re-entered" : "held") +
+    f_fact(label.new(bar_index, yP, "2nd candle: " + (kind == "SWEEP" ? "re-entered" : "held") +
          " · FVG " + (f_fvgNear(fvgWantBull) ? "yes" : "no") + " · " + htf,
          xloc = xloc.bar_index, style = label.style_none,
-         textcolor = color.new(color.white, 45), size = size.tiny)
+         textcolor = color.new(color.white, 45), size = size.tiny))
 checkLv(price, name) =>
     res = ""
     if not na(price)

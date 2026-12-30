@@ -401,7 +401,7 @@ for sd = 0 to 1
         array.set(aLvl, sd, sd == 0 ? dnOpen : upOpen)      // open of the run that made the extreme
         array.set(aLen, sd, sd == 0 ? dnLen : upLen)
     if hit != ""
-        array.set(aSw, sd, str.contains(array.get(aSw, sd), hit) ? array.get(aSw, sd) : f_join(array.get(aSw, sd), hit))
+        array.set(aSw, sd, str.contains(hit, array.get(aSw, sd)) ? hit : str.contains(array.get(aSw, sd), hit) ? array.get(aSw, sd) : f_join(array.get(aSw, sd), hit))
         array.set(aSwB, sd, bar_index)
     lv = array.get(aLvl, sd)
     buf = inBufTicks * syminfo.mintick
@@ -472,6 +472,15 @@ f_right(y, txt, col) =>
     label.new(bar_index + inExt, y, txt, xloc = xloc.bar_index, style = label.style_label_left,
          color = color.new(color.black, 100), textcolor = col, size = size.small)
 
+// the old setup gets this candle first: its touch is reported even if a new CISD replaces it below
+stopHit = su > 0 and bar_index > sBar and (sDir == 1 ? low <= sStop : high >= sStop)
+touched = su == 2 and (sDir == 1 ? low <= sEnt : high >= sEnt)
+if touched
+    if a4
+        alert("Entry zone touched @ " + f_px(sEnt) + " (CISD " + (sDir == 1 ? "bull" : "bear") + ")" + (stopHit ? ", stop hit on the same candle" : ""), alert.freq_once_per_bar_close)
+    if a5 and not stopHit and (sDir == 1 ? emF > emS : emF < emS)
+        alert("Entry zone touched with EMA aligned", alert.freq_once_per_bar_close)
+
 bool drop = false
 bool smtLate = false
 if fire != 0
@@ -490,7 +499,7 @@ if fire != 0
         bEnt := na
         tEnt := na
         tMss := na
-        note := "replaced by a new CISD"
+        note := stopHit ? (su == 1 ? "stop level broken before entry" : "stop hit") : touched ? "entry touched, then replaced by a new CISD" : "replaced by a new CISD"
     sd = fire == 1 ? 0 : 1
     su := 1
     sDir := fire
@@ -552,7 +561,7 @@ if a3 and (fire != 0 or smtLate) and sMask > 0 and f_wt(sMask) >= inSmtThr
 // stop broken = setup is over
 if su > 0 and bar_index > sBar and (sDir == 1 ? low <= sStop : high >= sStop)
     drop := true
-    note := su == 3 ? "stop hit" : "stop level broken before entry"
+    note := su == 3 or touched ? "stop hit" : "stop level broken before entry"
 
 // zone already waiting: touch or timeout (checked before a new zone is made)
 if su == 2 and not drop
@@ -560,10 +569,6 @@ if su == 2 and not drop
         su := 3
         runOn := false
         label.set_text(tEnt, "entry " + f_px(sEnt) + " (touched)")
-        if a4
-            alert("Entry zone touched @ " + f_px(sEnt) + " (CISD " + (sDir == 1 ? "bull" : "bear") + ")", alert.freq_once_per_bar_close)
-        if a5 and (sDir == 1 ? emF > emS : emF < emS)
-            alert("Entry zone touched with EMA aligned", alert.freq_once_per_bar_close)
     else if bar_index - sEntBar > inFillWait
         drop := true
         note := "entry not touched in time"

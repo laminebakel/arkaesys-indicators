@@ -105,7 +105,7 @@ nyStamp() => str.tostring(year(time, NY)) + "-" + pad2(month(time, NY)) + "-" + 
 // ── Cross helpers (bar crossing a NY minute-of-day target) ──────────────────
 crossed(tgt) =>
     p = nz(mins[1], -1)
-    not na(mins[1]) and mins >= tgt and p < tgt
+    not na(mins[1]) and mins >= tgt and p < tgt and mins - tgt < math.max(tfMin, 60)
 
 // ══ Session squares (≤1H) ═══════════════════════════════════════════════════
 var box   sessBox  = na
@@ -299,7 +299,7 @@ var float fQL = na
 var float fQClose = na
 var float fQOpen = na
 var int   fQLeft = na
-if is15 and inPhases
+if is15
     if newQ
         if not na(fQH) and not na(fQL) and array.size(qRanges) >= 0
             qRange = fQH - fQL
@@ -310,15 +310,15 @@ if is15 and inPhases
             if not na(avgQ) and avgQ > 0
                 ph := sweepM ? "M" : qRange < inBoxMax / 100.0 * avgQ ? "A" :
                       (qRange > inImpMin / 100.0 * avgQ and (fQClose > fQL + 0.75 * qRange or fQClose < fQL + 0.25 * qRange)) ? "D" : "X"
-                if ph != ""
+                if ph != "" and inPhases
                     txt = ph
                     if ph == prevPhaseL and prevQName != ""
-                        txt := ph + " · " + prevQName + "→Q" + str.tostring(qIdx == 0 ? 4 : qIdx)  // prev quarter name
+                        txt := ph + " · " + prevQName + "→Q" + str.tostring(qIdx[1] + 1)  // prev quarter name
                     label.new(fQLeft, fQH, txt, xloc = xloc.bar_index, style = label.style_label_down,
                          color = color.new(ph == "M" ? color.red : ph == "D" ? color.green : ph == "A" ? color.blue : color.gray, 45),
                          textcolor = color.white, size = size.small)
                     prevPhaseL := ph
-                    prevQName := "Q" + str.tostring(qIdx == 0 ? 4 : qIdx)
+                    prevQName := "Q" + str.tostring(qIdx[1] + 1)
             array.push(qRanges, qRange)
             if array.size(qRanges) > 20
                 array.shift(qRanges)
@@ -417,7 +417,7 @@ if newSess and isH1
 
 // M early: London expands against Asia direction before its own Q2 (by 01:30)
 if inNuance and is15 and crossed(90) and not na(asiaH) and not na(sessOpenPx) and not na(asiaOpenPx)
-    lonMove = close - sessOpenPx
+    lonMove = close[1] - sessOpenPx
     asiaMid = (asiaH + asiaL) / 2.0
     asiaDir = asiaMid - asiaOpenPx
     if math.abs(lonMove) > 0.5 * (asiaH - asiaL) and asiaDir != 0 and math.sign(lonMove) != math.sign(asiaDir)
@@ -481,7 +481,7 @@ prevDay := dayStamp
 
 // ══ Info box + Watermark ════════════════════════════════════════════════════
 var table info = na
-if barstate.islast and inBox
+if barstate.islast and inBox and na(info)
     info := table.new(position.top_left, 1, 2, bgcolor = color.new(color.black, 25),
          frame_width = 1, frame_color = color.new(color.gray, 50))
     table.cell(info, 0, 0, "ICT Quarterly Clock & Cycle Grid",
@@ -508,13 +508,13 @@ if inA1 and crossed(120)
 if inA2 and crossed(240)
     alert("London Prime close — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
 // ③ macro window start
-if inA3 and inMacros and crossed(110)
+if inA3 and crossed(110)
     alert("Macro Q2 01:50 — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
-if inA3 and inMacros and crossed(153)
+if inA3 and crossed(153)
     alert("Macro Silver Bullet 02:33 — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
-if inA3 and inMacros and crossed(170)
+if inA3 and crossed(170)
     alert("Macro Q3 bridge 02:50 — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
-if inA3 and inMacros and crossed(243)
+if inA3 and crossed(243)
     alert("Macro Q4 reload 04:03 — " + nyStamp() + " NY", alert.freq_once_per_bar_close)
 // ④ cycle-level quarter transition (selected level only)
 if inA4 and inCycle == "Daily sessions" and newSess

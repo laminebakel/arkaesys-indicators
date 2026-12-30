@@ -416,7 +416,12 @@ if st == 3
 
 // ── Stage 4: waiting for the retest ────────────────────────────────────────
 float res = na
-if st == 4 and bar_index > planBar
+bool dayEnd = newTD and (st == 4 or st == 5)     // nothing is kept overnight
+if st == 4 and dayEnd
+    fin := 1
+    cancelled := true
+    note := "plan cancelled: the day ended"
+if st == 4 and bar_index > planBar and not dayEnd
     if (dir == 1 ? low <= eP : high >= eP)
         st := 5
         fillBar := bar_index
@@ -434,8 +439,13 @@ if st == 4 and bar_index > planBar
         cancelled := true
         note := "plan cancelled: no retest"
 
+if st == 5 and na(res) and a4 and nyMin < 1005 and hour(time_close, NY) * 60 + minute(time_close, NY) >= 1005
+    alert(name + ": the day is ending, close the trade", alert.freq_once_per_bar_close)
+
 // ── Stage 5: result (stop counts first when one candle touches both) ───────
-if st == 5 and bar_index > fillBar
+if st == 5 and dayEnd
+    res := dir * (close[1] - eP) / math.abs(eP - sP)
+if st == 5 and bar_index > fillBar and not dayEnd
     if (dir == 1 ? low <= sP : high >= sP)
         res := -1.0
     else if (dir == 1 ? high >= tP : low <= tP)
@@ -451,8 +461,8 @@ if not na(res)
         winB += win ? 1 : 0
         losB += win ? 0 : 1
         sumB += res
-    note := name + (win ? " target hit +" : " stopped ") + str.tostring(res, "0.0") + "R"
-    f_text(bar_index, win ? tP : sP, (win ? "+" : "") + str.tostring(res, "0.0") + "R", win ? cBuy : cSell, win ? dir == 1 : dir == -1)
+    note := name + (dayEnd ? " closed at day end " + (win ? "+" : "") : win ? " target hit +" : " stopped ") + str.tostring(res, "0.0") + "R"
+    f_text(bar_index, dayEnd ? close[1] : win ? tP : sP, (win ? "+" : "") + str.tostring(res, "0.0") + "R", win ? cBuy : cSell, win ? dir == 1 : dir == -1)
     if a4
         alert(note, alert.freq_once_per_bar_close)
 if cancelled and a5

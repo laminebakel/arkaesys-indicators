@@ -108,14 +108,15 @@ pad2(n) => n < 10 ? "0" + str.tostring(n) : str.tostring(n)
 nyStamp() => str.tostring(year(time, NY)) + "-" + pad2(month(time, NY)) + "-" + pad2(dayofmonth(time, NY)) + " " + pad2(nyH) + ":" + pad2(nyM)
 
 // ══ Dealing range (pivots) ══════════════════════════════════════════════════
-[ph1h, pl1h] = request.security(syminfo.tickerid, "60", [ta.pivothigh(high, inPivL, inPivR), ta.pivotlow(low, inPivL, inPivR)], lookahead = barmerge.lookahead_off)
+// finished 1H candles only: a level never appears from a candle that is still forming
+[ph1h, pl1h] = request.security(syminfo.tickerid, "60", [ta.pivothigh(high, inPivL, inPivR)[1], ta.pivotlow(low, inPivL, inPivR)[1]], lookahead = barmerge.lookahead_on)
 phc = ta.pivothigh(high, inPivL, inPivR)
 plc = ta.pivotlow(low, inPivL, inPivR)
 ph = inRangeTF == "1H" ? ph1h : phc
 pl = inRangeTF == "1H" ? pl1h : plc
 
 // pivot offset in CHART bars (a 1H pivot is inPivR hours back, not inPivR chart bars)
-pivOff = inRangeTF == "1H" ? int(math.round(inPivR * 60.0 / tfMin)) : inPivR
+pivOff = inRangeTF == "1H" ? int(math.round(inPivR * 60.0 / tfMin)) + 1 : inPivR
 var float rngH = na
 var float rngL = na
 var int rngHBar = na
@@ -402,7 +403,7 @@ if not na(midLine) and not na(moPrice) and midCross
             alert("Midnight Open (MID) touched @ " + str.tostring(close, format.mintick), alert.freq_once_per_bar_close)
 
 // ── Secondary: M15 swings (dashed) ──────────────────────────────
-[m15h, m15l] = request.security(syminfo.tickerid, "15", [ta.pivothigh(high, 10, 10), ta.pivotlow(low, 10, 10)], lookahead = barmerge.lookahead_off)
+[m15h, m15l] = request.security(syminfo.tickerid, "15", [ta.pivothigh(high, 10, 10)[1], ta.pivotlow(low, 10, 10)[1]], lookahead = barmerge.lookahead_on)      // finished 15m candles only
 // the HTF value repeats on every chart bar of that HTF bar: act only when it first appears
 f_fresh(x) => not na(x) and (na(x[1]) or x != x[1])
 m15hNew = f_fresh(m15h)
@@ -878,7 +879,7 @@ if inBRK and array.size(obB) > 0
                     array.remove(obBar, i), array.remove(obBull, i), array.remove(obStr, i), array.remove(obCE, i)
 
 // ══ Sweep vs True-Break classifier (C7.5: signatures + facts) ══════════════
-[d1c, d1c1] = request.security(syminfo.tickerid, "D", [close, close[1]], lookahead = barmerge.lookahead_off)
+[d1c, d1c1] = request.security(syminfo.tickerid, "D", [close[1], close[2]], lookahead = barmerge.lookahead_on)      // finished days only
 htfUp = d1c >= d1c1
 var float pendLvl = na
 var int pendBar = na

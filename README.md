@@ -18,7 +18,7 @@ Six TradingView indicators (Pine Script v6) for trading Nasdaq 100 on the 5-minu
 ## Status
 
 - **The scripts run**, checked offline with a Pine engine on simulated candles, and #2 to #5 on real ones. TradingView's own compiler is the final check.
-- **No proven edge yet.** At default settings, #5 lost 24R over three years after costs. London was the only positive session, and that could still be luck. See [test results](docs/TEST_RESULTS.md).
+- **One candidate, not proven.** The 5R hunt in #5 (London, Tuesday to Thursday) made +72R over three years after costs, but about two thirds came in the first half of 2024. See [test results](docs/TEST_RESULTS.md).
 
 ## How to use
 

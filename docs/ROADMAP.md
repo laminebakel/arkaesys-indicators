@@ -4,13 +4,15 @@ The indicators now read the chart well. What is missing is proof that the setups
 
 ## Stage 1: Make it solid
 - [ ] Confirm all six in TradingView on NAS100 5m
-- [ ] Add a "Tuesday to Thursday only" switch to #5
-- [ ] Shorten #5's alert to one line: `LONG 27850 | SL 27828 | TP 27960 | 0.9 lots`
+- [x] Add a "Tuesday to Thursday only" switch to #5
+- [x] Shorten #5's alert to one line: `LONG 27850 | SL 27828 | TP 27960 | 0.9 lots`
 - [ ] Connect or remove the settings in #2 that do nothing yet: OB lookback, displacement bars, EQ lookback, IFVG extend
 
 ## Stage 2: Find the edge
-- [ ] Study London trades by day type, range used, news days and what was swept
-- [ ] Choose filters using the first two years only, then test them **once** on the third
+- [x] Study London trades by day type, range used and what was swept
+- [x] Choose filters using the first two years only, then test them **once** on the third
+- [ ] Forward test the 5R hunt with rules frozen on 30 December 2026: 60 trades or more, no changes on the way
+- [ ] Study news days, which needs a full CPI, FOMC and NFP calendar
 - [ ] Compare real trade history with the script: which trades were skipped, and did skipping help?
 - [ ] Turn what the winning trades share into rules
 - [ ] Keep, change or drop SMT and EMA based on results

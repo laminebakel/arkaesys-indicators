@@ -38,7 +38,9 @@ Follows one market maker model at a time: consolidation, leg out, smart money re
 Shows a CISD after a sweep, marks one entry zone, and lists what backs it: sweep, SMT, EMA 9/15 and time window. Also shows the price that would trigger the next CISD.
 
 ### 5. Enigma 5R Playbook
-Six neutral fact layers and one plan, using the same CISD, entry and stop rules as #4. Default: 25% off at 2.5R with the stop moved to entry, then 5R. Position size is always rounded down.
+Six neutral fact layers and one plan, using the same CISD, entry and stop rules as #4. Position size is always rounded down.
+
+**5R hunt (default):** London 01:30-04:30, Tuesday to Thursday, all or nothing at 5R, no reversals inside an unfilled 1H/4H FVG, stop of at least 5 points, at most 2 trades a day. Each part has its own switch. With the hunt off, the older management applies: 25% off at 2.5R with the stop moved to entry, then 5R.
 
 ### 6. ADR Fuel Gauge
 How much of the 5-day average range is used, how many points are left each way, and whether a 5R target still fits. Short holiday sessions are left out of the average.

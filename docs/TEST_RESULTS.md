@@ -35,30 +35,32 @@ Tested 24 December 2026. "Default" below means the settings of #5 before the 5R 
 
 ## Part 2: the 5R hunt
 
-Tested 30 December 2026. Goal: 5R trades only, London, Tuesday to Thursday.
+Tested 30 December 2026. Goal: 5R trades only, Nasdaq, London, Tuesday to Thursday.
 
-**Method:** about 45 ideas were compared on the first two years only. The ones that agreed on Nasdaq, US500 and US30 were locked, then checked once on the third year.
+### Correction
+An earlier version of this page said the first hunt setup made +72R in 199 trades and hit 5R 26% of the time. That was too good. When a new signal came on the same candle that filled a waiting entry, the script erased that trade, and all 8 erased trades were losers. Also, 26% was the share of winning trades; full 5R hits were 23%. The bug is fixed. With the fix, that setup makes +63R in 202 trades and hits 5R 22% of the time, with a worst drop of 24R.
 
-| #5 on Nasdaq, after 1.5 points of cost | Trades | Full 5R | Result | Worst drop |
+### The setup used now: "Big sweep"
+1. In London, price takes the Asia or previous-day high/low.
+2. A candle closes back through the open of the candle run that made the extreme.
+3. The move from the wick is bigger than 10% of the 5-day average range.
+4. Entry at that close, stop 2 ticks beyond the wick, target 5R. Unfilled orders are cancelled at 04:30 NY.
+
+| Nasdaq, after 1.5 points of cost | Trades | Wins | Result | Worst drop |
 |---|---:|---:|---:|---:|
-| Old default | 1,053 | | -24R | 79R |
-| London, Tuesday to Thursday, old exits | 307 | 17% | +32R | 26R |
-| **5R hunt** | 199 | 26% | **+72R** | 23R |
+| **Bank early** (70% off at 0.6R, rest to 5R) | 170 | 64% | +23R | 10R |
+| **All or nothing** (full 5R hit 22% of the time) | 170 | 28% | +85R | 16R |
 
 ![5R hunt over three years](5r-hunt-test.png)
 
-By test year (December to November): +48R, +1R, +23R. At 3 points of cost: +55R.
-
-### What helped
-- **All or nothing at 5R** did better than the partial and break-even on all three markets.
-- **Skipping reversals inside an unfilled 1H/4H FVG** helped on Nasdaq in every year, including the unseen one.
-
-### What did not hold
-- Skipping AMDX days, and taking only 90-minute sweeps, looked good on two years and failed on the third.
-- SMT, EMA alignment and trading with the daily or 1H trend gave no reliable help.
+All or nothing by test year (December to November): +33R, +24R, +28R. The third year was not used to choose the setup. At 3.5 points of cost: +77R. Longest losing streak: 15.
 
 ### Why it is not proven
-- **About two thirds of the gain came in the first half of 2024.** Since July 2024 it made +18R in 159 trades.
-- The FVG rule did not help on US500 or US30 in the third year, or in other sessions.
-- After trying about 45 ideas, one can look good by luck.
-- The longest losing streak was 22 trades.
+- 783 variants were tried on the first two years, so some of the result is luck.
+- **The same rules lost money on US500 (-4R) and US30 (-24R).**
+- The leg size matters: at 11% instead of 10%, the average on the first two years fell from +0.54R to +0.31R.
+- Without its ten best trades, all or nothing made +35R.
+- A 60% win rate with the full position held to 5R was not found in any variant. Banking early wins often because its first target is close, not because the entries are better.
+
+### What did not help
+OTE, order block, deep FVG and 03:00-04:00 "silver bullet" entries, SMT, EMA alignment, trading with the higher timeframe trend, and skipping AMDX days.

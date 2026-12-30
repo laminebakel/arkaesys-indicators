@@ -11,7 +11,7 @@ The indicators now read the chart well. What is missing is proof that the setups
 ## Stage 2: Find the edge
 - [x] Study London trades by day type, range used and what was swept
 - [x] Choose filters using the first two years only, then test them **once** on the third
-- [ ] Forward test the 5R hunt with rules frozen on 30 December 2026: 60 trades or more, no changes on the way
+- [ ] Forward test the 5R hunt (big sweep setup) with rules frozen on 30 December 2026: 60 trades or more, no changes on the way
 - [ ] Study news days, which needs a full CPI, FOMC and NFP calendar
 - [ ] Compare real trade history with the script: which trades were skipped, and did skipping help?
 - [ ] Turn what the winning trades share into rules

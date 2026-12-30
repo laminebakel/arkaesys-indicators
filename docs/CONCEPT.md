@@ -40,7 +40,7 @@ Shows a CISD after a sweep, marks one entry zone, and lists what backs it: sweep
 ### 5. Enigma 5R Playbook
 Six neutral fact layers and one plan, using the same CISD, entry and stop rules as #4. Position size is always rounded down.
 
-**5R hunt (default):** London 01:30-04:30, Tuesday to Thursday, all or nothing at 5R, no reversals inside an unfilled 1H/4H FVG, stop of at least 5 points, at most 2 trades a day. Each part has its own switch. With the hunt off, the older management applies: 25% off at 2.5R with the stop moved to entry, then 5R.
+**5R hunt (default):** London 01:30-04:30, Tuesday to Thursday, at most 2 trades a day. Price takes the Asia or previous-day high/low, then a candle closes back through the open of the run that made the extreme, with a move from the wick above 10% of the average daily range. Entry at that close, stop beyond the wick, target 5R. Two styles: bank early (70% off at 0.6R, the rest runs to 5R) or all or nothing. The older FVG setup is still there under "Hunt setup". With the hunt off, the older management applies: 25% off at 2.5R with the stop moved to entry, then 5R.
 
 ### 6. ADR Fuel Gauge
 How much of the 5-day average range is used, how many points are left each way, and whether a 5R target still fits. Short holiday sessions are left out of the average.

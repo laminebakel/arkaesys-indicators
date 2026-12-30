@@ -11,8 +11,8 @@ indicator("ICT Enigma 5R Playbook & Risk Planner — ARKAESYS Concepts",
 NY = "America/New_York"
 
 // ── Settings ────────────────────────────────────────────────────────────────
-inHunt     = input.bool(true, "5R hunt: London only, target 5R", group = "5R hunt", tooltip = "On: plans only from 01:30 to 04:30 NY with a 5R target. It overrides 'Plan only in' and 'Trade management'. Off: those settings apply again.")
-inStyle    = input.string("High win rate: 80% off at 0.4R", "Hunt style", options = ["High win rate: 80% off at 0.4R", "Balanced: 70% off at 0.6R", "All or nothing: full 5R"], group = "5R hunt", tooltip = "Same entry and stop, three ways to take profit. In the first two the stop stays where it is and the rest of the position runs to 5R. The first wins most often, the last makes the most R in the 3-year test. A higher win rate does not mean more money.")
+inHunt     = input.bool(true, "5R hunt: London only, target 5R", group = "5R hunt", tooltip = "NOT PROVEN. On Nasdaq from 2005 to 2018 this hunt lost money in every style. From 2019 to 2026 it made money. Use it as a study tool, and #7 (NY Open Expansion) for the rule that held up. On: plans only from 01:30 to 04:30 NY with a 5R target. It overrides 'Plan only in' and 'Trade management'. Off: those settings apply again.")
+inStyle    = input.string("High win rate: 80% off at 0.4R", "Hunt style", options = ["High win rate: 80% off at 0.4R", "Balanced: 70% off at 0.6R", "All or nothing: full 5R"], group = "5R hunt", tooltip = "Same entry and stop, three ways to take profit. In the first two the stop stays where it is and the rest of the position runs to 5R. The first wins most often, the last makes the most R in the 2019-2026 test. From 2005 to 2018 all three lost money.")
 inSetup    = input.string("Big sweep, enter at the CISD close", "Hunt setup", options = ["Big sweep, enter at the CISD close", "Any sweep, enter at the FVG"], group = "5R hunt", tooltip = "Big sweep: London takes the Asia or previous-day high/low, then a candle closes back through the open of the run that made the extreme, and the move from the wick is bigger than the leg size below. Entry = that close, stop = beyond the wick. Any sweep: the older FVG setup.")
 inLeg      = input.float(10, "Big sweep: min move from the wick (% of ADR)", minval = 0, maxval = 50, step = 1, group = "5R hunt")
 inDays     = input.bool(true, "Tuesday to Thursday only", group = "5R hunt")
@@ -714,7 +714,7 @@ if barstate.islast
         d  = manual ? mDir : pDir
         e  = manual ? inManE : pE
         rk = manual ? mRisk : pRisk
-        f_row(6, "Plan", manual ? (d == 1 ? "manual LONG" : "manual SHORT") : ps == 0 ? (nTr >= inMaxTr ? "done for today (" + str.tostring(nTr) + " trades)" : (inHunt ? "5R hunt: " : "") + (not dayOk ? "no trades today" : timeOk ? "window open, waiting for a " + (big ? "big sweep" : "CISD") : "waiting for the window")) : (d == 1 ? "LONG " : "SHORT ") + pTime + " NY · " + (ps == 1 ? "waiting for an FVG" : ps == 2 ? "waiting for the entry" : "in trade " + (d * (close - e) / rk >= 0 ? "+" : "") + str.tostring(d * (close - e) / rk, "0.0") + "R"), d == 1 and pOn ? cBuy : d == -1 and pOn ? cSell : cT)
+        f_row(6, "Plan", manual ? (d == 1 ? "manual LONG" : "manual SHORT") : ps == 0 ? (nTr >= inMaxTr ? "done for today (" + str.tostring(nTr) + " trades)" : (inHunt ? "5R hunt (not proven): " : "") + (not dayOk ? "no trades today" : timeOk ? "window open, waiting for a " + (big ? "big sweep" : "CISD") : "waiting for the window")) : (d == 1 ? "LONG " : "SHORT ") + pTime + " NY · " + (ps == 1 ? "waiting for an FVG" : ps == 2 ? "waiting for the entry" : "in trade " + (d * (close - e) / rk >= 0 ? "+" : "") + str.tostring(d * (close - e) / rk, "0.0") + "R"), d == 1 and pOn ? cBuy : d == -1 and pOn ? cSell : cT)
         float near = na
         string rm = "—"
         string sz = "—"

@@ -1,6 +1,6 @@
 # ARKAESYS Indicators
 
-Six TradingView indicators (Pine Script v6) for trading Nasdaq 100 on the 5-minute chart with ICT and Quarterly Theory concepts. Each one answers a single question.
+Seven TradingView indicators (Pine Script v6) for trading Nasdaq 100 on the 5-minute chart with ICT and Quarterly Theory concepts. Each one answers a single question.
 
 | # | Indicator | Question it answers |
 |---|---|---|
@@ -10,6 +10,7 @@ Six TradingView indicators (Pine Script v6) for trading Nasdaq 100 on the 5-minu
 | 4 | [M5 CISD & Confluence](indicators/ICT_4_M5_CISD_Confluence.pine) | **Is there a trigger?** |
 | 5 | [Enigma 5R Playbook](indicators/ICT_5_Enigma_5R_Playbook.pine) | **What is the plan**, and what size? |
 | 6 | [ADR Fuel Gauge](indicators/ICT_6_ADR_Fuel_Gauge.pine) | **Is there enough range left?** |
+| 7 | [NY Open Expansion](indicators/ICT_7_NY_Open_Expansion.pine) | **What is the plan at the New York open?** |
 
 - [The concept](docs/CONCEPT.md): the idea and rules behind each script
 - [Test results](docs/TEST_RESULTS.md): three years of real prices
@@ -18,7 +19,8 @@ Six TradingView indicators (Pine Script v6) for trading Nasdaq 100 on the 5-minu
 ## Status
 
 - **The scripts run**, checked offline with a Pine engine on simulated candles, and #2 to #5 on real ones. TradingView's own compiler is the final check.
-- **One candidate, not proven.** The 5R hunt in #5 (Nasdaq, London, Tuesday to Thursday) won 71% of trades and made +11R over three years after costs in its default style, or +87R with 29% wins when held to 5R. The same rules lost money on US500 and US30. See [test results](docs/TEST_RESULTS.md) and the [strategy guide](docs/5R_London_Hunt_Strategy.pdf).
+- **One tested strategy.** #7 follows the first clean move after the New York open. On 22 years of Nasdaq prices (1,545 trades), the 5R style made +519R after costs, with 35% wins and 20 of 22 years up. With slower entries and double costs it still made +401R. An independent rebuild got the same result. See the [strategy guide](docs/NY_Open_Expansion_Strategy.pdf) and [test results](docs/TEST_RESULTS.md).
+- **The London hunt in #5 is not proven.** It lost money from 2005 to 2018 and made money from 2019 to 2026.
 
 ## How to use
 
@@ -26,6 +28,6 @@ Six TradingView indicators (Pine Script v6) for trading Nasdaq 100 on the 5-minu
 2. In TradingView, open the Pine Editor, paste, save, and add it to a NAS100 5m chart.
 3. After an update, remove the old copy and add the new one, because the order of settings can change. Recreate its alerts too.
 
-For live use, keep #2, #4 and #5 visible. Open the others when needed. Turn off "Show info box" in #1 and #2, because both sit in the top left.
+For the New York open strategy, #7 is enough on its own. For everything else, keep #2 and #4 visible. Open the others when needed. Turn off "Show info box" in #1 and #2, because both sit in the top left.
 
-Before using lot sizes from #5, set "Value of 1 point for 1 lot" from your broker's contract details.
+Before using lot sizes from #5 or #7, set "Value of 1 point for 1 lot" from your broker's contract details.

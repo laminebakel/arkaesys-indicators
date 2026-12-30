@@ -11,8 +11,12 @@ The indicators now read the chart well. What is missing is proof that the setups
 ## Stage 2: Find the edge
 - [x] Study London trades by day type, range used and what was swept
 - [x] Choose filters using the first two years only, then test them **once** on the third
-- [ ] Forward test the 5R hunt (big sweep setup) with rules frozen on 30 December 2026: 60 trades or more, no changes on the way
-- [ ] Study news days, which needs a full CPI, FOMC and NFP calendar
+- [x] Forward test of the 5R hunt dropped: it failed on older prices
+- [x] Study news days: CPI days were about break-even for #7 (28 trades since 2019), other news days were fine
+- [x] Test the London hunt on 2005 to 2023: not proven
+- [x] Find a rule that holds in every period: #7, the New York open
+- [ ] Forward test #7 on demo for 60 trades, rules frozen on 31 December 2026
+- [ ] Decide on a cTrader cBot version of #7 that runs in the cloud
 - [ ] Compare real trade history with the script: which trades were skipped, and did skipping help?
 - [ ] Turn what the winning trades share into rules
 - [ ] Keep, change or drop SMT and EMA based on results

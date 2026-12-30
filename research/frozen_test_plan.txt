@@ -1,0 +1,8 @@
+Written 31 Dec 2026, before any result on this data was seen.
+DATA  OANDA NAS100_USD 1-minute, Jan 2005 to May 2020 (never used before).
+RULES exactly those of script 5 "Big sweep" (frozen): sweeps from 00:00 NY, signal 01:30-04:30 NY, Tue-Thu, leg > 10% of 5-day ADR,
+      entry at the signal close, stop 2 ticks beyond the wick, runner 5R, day-end exit, max 2 a day.
+SCALE the index was 1,500 to 9,500 then and about 22,000 in the first test, so points constants scale with price:
+      cost 1.5 pts, min stop 5 pts and stop buffer 0.2 pts, all at 22,000.
+MAIN QUESTION  all or nothing: is the average R after scaled cost above 0, and does the 5R hit rate beat 16.7% (chance)?
+ALSO  high win rate and balanced styles, each year on its own, and data-quality years (thin Asia or London trading) reported separately.

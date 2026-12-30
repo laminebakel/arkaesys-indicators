@@ -1,0 +1,342 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════
+// ARKAESYS Concepts — Indicator 7
+// NY Open Expansion
+// Follows the displacement after the New York open instead of fading a sweep.
+// 1. Band: how far price normally moves away from the 09:30 open by this minute
+//    of the day (average of the last 14 full sessions).
+// 2. A 5m candle closes outside the band, beyond the last 8 candles, in a clean
+//    one-way move (efficiency ratio above 0.40) with EMA 16 on its side.
+// 3. Enter at market. Stop = 2 x ATR. Take profit by style. Out at 15:55 NY.
+// Set stop and targets as DISTANCES from your own fill, the alert gives them in points.
+// Use it on a NAS100 5-minute chart that trades around the clock.
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("ICT NY Open Expansion — ARKAESYS Concepts", shorttitle = "NY Open Expansion",
+     overlay = true, max_lines_count = 200, max_labels_count = 300, max_bars_back = 500)
+
+NY = "America/New_York"
+
+// ── Settings ────────────────────────────────────────────────────────────────
+S1 = "High win rate (thin edge): 80% off at 0.4R, rest to 5R"
+S2 = "Challenge: all out at 2R"
+S3 = "5R target: all or nothing"
+inStyle    = input.string(S3, "Take profit", options = [S3, S2, S1], group = "Plan", tooltip = "Same entry and stop, three ways to take profit. 5R target: about 35% wins, made the most in the 2005-2026 test and kept its edge with higher costs and late entries. Challenge: about 42% wins, fits a prop firm with a best-day rule. High win rate: about 75% wins in the test, but with real costs its profit almost disappears.")
+inDays     = input.string("Monday to Friday", "Trading days", options = ["Monday to Friday", "Tuesday to Thursday"], group = "Plan")
+inLast     = input.string("10:30", "No new entry from (NY time)", options = ["10:00", "10:30", "11:30"], group = "Plan", tooltip = "Entries start at 09:40 NY. Most of the profit in the test came from the first 50 minutes.")
+inMaxTr    = input.int(2, "Max trades a day", minval = 1, maxval = 10, group = "Plan")
+
+inRiskMode = input.string("% of account", "Risk type", options = ["% of account", "Fixed amount"], group = "Risk")
+inAccount  = input.float(5000, "Account size", minval = 0, step = 100, group = "Risk")
+inRiskPct  = input.float(0.5, "Risk % per trade", minval = 0.05, maxval = 10, step = 0.05, group = "Risk")
+inRiskFix  = input.float(50, "Fixed risk per trade", minval = 0, step = 10, group = "Risk")
+inPtVal    = input.float(1.0, "Value of 1 point for 1 lot", minval = 0.0001, step = 0.1, group = "Risk", tooltip = "Check the contract details of your broker or prop firm. If 1 lot of NAS100 makes 1 dollar when price moves 1.0, use 1. If it makes 20, use 20.")
+inLotStep  = input.float(0.01, "Smallest lot step", minval = 0.0001, step = 0.01, group = "Risk")
+inCost     = input.float(4.0, "Cost per trade (points)", minval = 0, step = 0.1, group = "Risk", tooltip = "Spread, commission and slippage in points. Used for the record in the panel.")
+
+inLook     = input.int(14, "Band: full sessions to average", minval = 5, maxval = 40, group = "Rule (tested values)")
+inWidth    = input.float(1.0, "Band width", minval = 0.25, maxval = 3, step = 0.25, group = "Rule (tested values)")
+inEr       = input.float(0.40, "Min efficiency ratio (20 candles)", minval = 0, maxval = 0.95, step = 0.05, group = "Rule (tested values)", tooltip = "1 = price went straight, 0 = pure chop.")
+inBrk      = input.int(8, "Close beyond the last (candles)", minval = 2, maxval = 50, group = "Rule (tested values)")
+inStop     = input.float(2.0, "Stop (x ATR 14)", minval = 0.5, maxval = 6, step = 0.25, group = "Rule (tested values)")
+
+inBandP    = input.bool(true, "Show the band and the 09:30 open", group = "Display")
+inPanel    = input.bool(true, "Show the panel", group = "Display")
+inPos      = input.string("Top right", "Panel position", options = ["Top right", "Middle right", "Bottom right", "Middle left", "Bottom left"], group = "Display")
+inExt      = input.int(8, "Line length past the last candle (bars)", minval = 2, maxval = 100, group = "Display")
+
+a1 = input.bool(true,  "Alert: enter now",                      group = "Alerts")
+a2 = input.bool(true,  "Alert: 15:55 NY, close what is open",   group = "Alerts")
+a3 = input.bool(false, "Alert: first target reached",           group = "Alerts")
+a4 = input.bool(false, "Alert: stop or final target reached",   group = "Alerts")
+a5 = input.bool(false, "Alert: window opens (09:40 NY)",        group = "Alerts")
+
+tp1R  = inStyle == S1 ? 0.4 : 0.0            // 0 = no first target
+tp1P  = inStyle == S1 ? 0.8 : 0.0            // part closed there
+tgtR  = inStyle == S2 ? 2.0 : 5.0
+lastE = inLast == "10:00" ? 600 : inLast == "11:30" ? 690 : 630
+
+cUp  = #089981
+cDn  = #EF5350
+cMid = #F0B90B
+
+// ── NY time ─────────────────────────────────────────────────────────────────
+tfMin  = int(timeframe.in_seconds() / 60)
+isM5   = timeframe.isminutes and tfMin == 5
+nyMin  = hour(time, NY) * 60 + minute(time, NY)
+endMin = nyMin + tfMin                                  // minute this candle closes
+yy     = year(time, NY)
+mm     = month(time, NY)
+dd     = dayofmonth(time, NY)
+wd     = dayofweek(time, NY)
+dk     = yy * 10000 + mm * 100 + dd
+rth    = nyMin >= 570 and nyMin < 960                   // 09:30 to 16:00
+slot   = rth ? int((nyMin - 570) / 5) : -1              // 0..77
+
+// US market holidays and early closes: the test left these days out
+f_goodFriday(y) =>                                      // month * 100 + day
+    a = y % 19
+    b = int(math.floor(y / 100.0))
+    c = y % 100
+    d = int(math.floor(b / 4.0))
+    e = b % 4
+    f = int(math.floor((b + 8) / 25.0))
+    g = int(math.floor((b - f + 1) / 3.0))
+    h = (19 * a + b - d - g + 15) % 30
+    i = int(math.floor(c / 4.0))
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = int(math.floor((a + 11 * h + 22 * l) / 451.0))
+    n = h + l - 7 * m + 114
+    em = int(math.floor(n / 31.0))
+    ed = n % 31 + 1
+    ed > 2 ? em * 100 + ed - 2 : (em - 1) * 100 + 31 + ed - 2      // Easter is never before 22 March
+f_closed(y, m, d, w) =>                                 // w: 1 = Sunday ... 7 = Saturday
+    nth = int(math.ceil(d / 7.0))
+    newYear   = m == 1 and (d == 1 or (d == 2 and w == 2))
+    mlk       = m == 1 and w == 2 and nth == 3
+    presid    = m == 2 and w == 2 and nth == 3
+    memorial  = m == 5 and w == 2 and d >= 25
+    juneteen  = y >= 2022 and m == 6 and (d == 19 or (d == 18 and w == 6) or (d == 20 and w == 2))
+    july4     = m == 7 and (d == 4 or d == 3 or (d == 5 and w == 2))
+    labor     = m == 9 and w == 2 and d <= 7
+    thanks    = m == 11 and ((w == 5 and nth == 4) or (w == 6 and d >= 23 and d <= 29))
+    xmas      = m == 12 and (d == 24 or d == 25 or (d == 26 and w == 2))
+    newYear or mlk or presid or memorial or juneteen or july4 or labor or thanks or xmas or m * 100 + d == f_goodFriday(y)
+weekend = wd == dayofweek.saturday or wd == dayofweek.sunday
+closed  = weekend or f_closed(yy, mm, dd, wd)
+dayOk   = not closed and (inDays == "Monday to Friday" or (wd >= dayofweek.tuesday and wd <= dayofweek.thursday))
+
+// ── Indicators (run through the night, like the test) ──────────────────────
+atr  = ta.sma(ta.tr(true), 14)
+ema  = ta.ema(close, 16)
+path = math.sum(math.abs(close - nz(close[1], close)), 20)
+er   = path > 0 ? math.abs(close - close[20]) / path : 0.0
+hiB  = ta.highest(high, inBrk)[1]
+loB  = ta.lowest(low, inBrk)[1]
+
+// ── The band ────────────────────────────────────────────────────────────────
+var float[] tod = array.new<float>(78, na)              // today: distance from the open, per 5 minutes
+var float[] hst = array.new<float>(78 * 40, na)         // the same for the last sessions
+var int   nSess = 0                                     // full sessions stored
+var int   wPos  = 0
+var int   nBars = 0
+var int   opDay = 0                                     // day the 09:30 open belongs to
+var float dayO  = na                                    // 09:30 open
+var float prevC = na                                    // last full session's 16:00 close
+newDay = nyMin == 570
+if newDay
+    dayO  := open
+    opDay := dk
+    nBars := 0
+    array.fill(tod, na)
+live = rth and opDay == dk
+if live
+    nBars += 1
+    array.set(tod, slot, math.abs(close / dayO - 1))
+float bandM = na
+if live and nSess >= inLook
+    float sumM = 0.0
+    int   cntM = 0
+    for k = 0 to inLook - 1
+        v = array.get(hst, slot * 40 + k)
+        if not na(v)
+            sumM += v
+            cntM += 1
+    bandM := cntM > 0 ? sumM / cntM : na
+up = math.max(dayO, prevC) * (1 + inWidth * bandM)
+dn = math.min(dayO, prevC) * (1 - inWidth * bandM)
+if live and nyMin == 955 and nBars >= 62 and not closed  // 16:00: store the finished session
+    for s = 0 to 77
+        array.set(hst, s * 40 + wPos, array.get(tod, s))
+    wPos  := (wPos + 1) % inLook
+    nSess += 1
+    prevC := close
+// levels in use now (the store step above must not change them on the last candle)
+plot(inBandP and live and not closed and endMin <= lastE + 30 ? up : na, "Upper band", color = color.new(cUp, 30), style = plot.style_linebr)
+plot(inBandP and live and not closed and endMin <= lastE + 30 ? dn : na, "Lower band", color = color.new(cDn, 30), style = plot.style_linebr)
+plot(inBandP and live and not closed and endMin <= lastE + 30 ? dayO : na, "09:30 open", color = color.new(color.gray, 30), style = plot.style_linebr)
+
+// ── Trade engine ────────────────────────────────────────────────────────────
+f_px(p) => str.tostring(p, format.mintick)
+f_pt(p) => str.tostring(p, "0.0")
+f_r(x)  => (x > 0 ? "+" : "") + str.tostring(x, "0.0#") + "R"
+f_two(n) => n < 10 ? "0" + str.tostring(n) : str.tostring(n)
+f_clock(m) => f_two(int(math.floor(m / 60.0))) + ":" + f_two(m % 60)
+riskMoney = inRiskMode == "Fixed amount" ? inRiskFix : inAccount * inRiskPct / 100.0
+f_down(x) => math.floor(x / inLotStep + 1e-9) * inLotStep          // always rounded down
+f_lots(r) => f_down(riskMoney / (r * inPtVal))
+
+var int    pos   = 0                // 1 long, -1 short, 0 flat
+var bool   pend  = false            // signal given, entry at the next open
+var int    pDir  = 0
+var float  pE    = na
+var float  pR    = na               // stop distance = 1R
+var bool   half  = false            // first target reached
+var bool   armed = true             // after a trade: needs a close back inside the band
+var int    nTr   = 0
+var float  dayR  = 0.0
+var int    nWin  = 0
+var int    nLos  = 0
+var int    nFul  = 0
+var float  sumR  = 0.0
+var float  topR  = 0.0
+var float  dropR = 0.0
+var int    lossRun = 0
+var int    lossMax = 0
+var string last  = "none yet"
+var line   lE = na
+var line   lS = na
+var line   l1 = na
+var line   l2 = na
+var label  tE = na
+var label  tS = na
+var label  t1 = na
+var label  t2 = na
+f_lin(y, col, sty) => line.new(bar_index, y, bar_index + inExt, y, xloc = xloc.bar_index, color = col, width = 1, style = sty)
+f_lab(y, txt, col) =>
+    label.new(bar_index + inExt, y, txt, xloc = xloc.bar_index, style = label.style_label_left,
+         color = color.new(color.black, 100), textcolor = col, size = size.small)
+
+if newDay
+    armed := true
+    nTr   := 0
+    dayR  := 0.0
+
+// 1) the order placed after the last candle is filled at this open
+if pend
+    pend := false
+    pos  := pDir
+    pE   := open
+    half := false
+    nTr  += 1
+    lE := f_lin(pE, color.gray, line.style_solid)
+    lS := f_lin(pE - pos * pR, cDn, line.style_solid)
+    l2 := f_lin(pE + pos * tgtR * pR, cUp, line.style_solid)
+    tE := f_lab(pE, "entry " + f_px(pE), color.gray)
+    tS := f_lab(pE - pos * pR, "stop " + f_px(pE - pos * pR) + " · " + f_pt(pR) + " pts", cDn)
+    t2 := f_lab(pE + pos * tgtR * pR, str.tostring(tgtR, "0.#") + "R " + f_px(pE + pos * tgtR * pR) + " · " + f_pt(tgtR * pR) + " pts", cUp)
+    if tp1P > 0
+        l1 := f_lin(pE + pos * tp1R * pR, cMid, line.style_dashed)
+        t1 := f_lab(pE + pos * tp1R * pR, str.tostring(tp1P * 100, "0") + "% off at " + str.tostring(tp1R, "0.0#") + "R · " + f_pt(tp1R * pR) + " pts", cMid)
+
+// 2) the running trade: the stop counts first when one candle touches both
+float res = na
+string how = ""
+if pos != 0
+    stopP = pE - pos * pR
+    tgtP  = pE + pos * tgtR * pR
+    if pos == 1 ? low <= stopP : high >= stopP
+        px  = pos == 1 ? math.min(stopP, open) : math.max(stopP, open)
+        res := (half ? tp1P * tp1R : 0.0) + (half ? 1 - tp1P : 1.0) * pos * (px - pE) / pR
+        how := "stop"
+    else
+        if tp1P > 0 and not half and (pos == 1 ? high >= pE + tp1R * pR : low <= pE - tp1R * pR)
+            half := true
+            line.set_color(l1, color.new(cMid, 60))
+            if a3
+                alert("NY Open: first target reached @ " + f_px(pE + pos * tp1R * pR), alert.freq_once_per_bar_close)
+        if pos == 1 ? high >= tgtP : low <= tgtP
+            res := (half ? tp1P * tp1R : 0.0) + (half ? 1 - tp1P : 1.0) * tgtR
+            how := "target"
+        else if endMin >= 955 or not live
+            res := (half ? tp1P * tp1R : 0.0) + (half ? 1 - tp1P : 1.0) * pos * (close - pE) / pR
+            how := "15:55 close"
+            if a2
+                alert("NY Open: 15:55 New York, close what is still open", alert.freq_once_per_bar_close)
+if not na(res)
+    net = res - inCost / pR
+    sumR += net
+    dayR += net
+    topR := math.max(topR, sumR)
+    dropR := math.max(dropR, topR - sumR)
+    nWin += net > 0 ? 1 : 0
+    nLos += net > 0 ? 0 : 1
+    nFul += how == "target" ? 1 : 0
+    lossRun := net > 0 ? 0 : lossRun + 1
+    lossMax := math.max(lossMax, lossRun)
+    last := (pos == 1 ? "long " : "short ") + how + " " + f_r(res)
+    label.new(bar_index, pos == 1 ? high : low, f_r(res), xloc = xloc.bar_index, style = pos == 1 ? label.style_label_down : label.style_label_up,
+         color = color.new(net > 0 ? cUp : cDn, 25), textcolor = color.white, size = size.tiny)
+    if a4 and how != "15:55 close"
+        alert("NY Open: " + how + " reached, " + f_r(res), alert.freq_once_per_bar_close)
+    line.delete(lE)
+    line.delete(lS)
+    line.delete(l1)
+    line.delete(l2)
+    label.delete(tE)
+    label.delete(tS)
+    label.delete(t1)
+    label.delete(t2)
+    lE := na
+    lS := na
+    l1 := na
+    l2 := na
+    tE := na
+    tS := na
+    t1 := na
+    t2 := na
+    pos   := 0
+    armed := false
+else if pos != 0
+    xE = bar_index + inExt
+    line.set_x2(lE, xE)
+    line.set_x2(lS, xE)
+    line.set_x2(l1, xE)
+    line.set_x2(l2, xE)
+    label.set_x(tE, xE)
+    label.set_x(tS, xE)
+    label.set_x(t1, xE)
+    label.set_x(t2, xE)
+
+// 3) a new signal, only on a finished candle
+ready  = isM5 and live and dayOk and nSess >= inLook and not na(up) and not na(prevC)
+if ready and pos == 0 and not armed and close <= up and close >= dn
+    armed := true
+inTime = endMin >= 580 and endMin < lastE
+okL    = close > up and close > hiB and close > ema and ema > ema[3] and er > inEr
+okS    = close < dn and close < loB and close < ema and ema < ema[3] and er > inEr
+fire   = ready and barstate.isconfirmed and inTime and pos == 0 and armed and nTr < inMaxTr and (okL or okS)
+if fire
+    pend := true
+    pDir := okL ? 1 : -1
+    pR   := inStop * atr
+    lots = f_lots(pR)
+    lot1 = f_down(lots * tp1P)
+    if a1
+        alert((pDir == 1 ? "LONG" : "SHORT") + " NOW near " + f_px(close) + " | SL " + f_pt(pR) + " pts"
+             + (tp1P > 0 ? " | order 1: " + str.tostring(lot1, "#.####") + " lots, TP " + f_pt(tp1R * pR) + " pts | order 2: " + str.tostring(lots - lot1, "#.####") + " lots, TP " + f_pt(tgtR * pR) + " pts"
+             : " | " + str.tostring(lots, "#.####") + " lots, TP " + f_pt(tgtR * pR) + " pts"), alert.freq_once_per_bar_close)
+if a5 and live and dayOk and endMin == 580
+    alert("NY Open: the entry window is open", alert.freq_once_per_bar_close)
+
+plotshape(fire and okL, "Long signal",  shape.triangleup,   location.belowbar, cUp, size = size.small, text = "LONG",  textcolor = cUp)
+plotshape(fire and okS, "Short signal", shape.triangledown, location.abovebar, cDn, size = size.small, text = "SHORT", textcolor = cDn)
+
+// ══ Panel ═══════════════════════════════════════════════════════════════════
+pPos = switch inPos
+    "Middle right" => position.middle_right
+    "Bottom right" => position.bottom_right
+    "Middle left"  => position.middle_left
+    "Bottom left"  => position.bottom_left
+    => position.top_right
+var table pan = table.new(pPos, 2, 10, bgcolor = color.new(#131722, 10), frame_width = 1, frame_color = color.new(color.gray, 60))
+f_row(r, k, v, col) =>
+    table.cell(pan, 0, r, k, text_color = color.new(color.gray, 10), text_size = size.tiny, text_halign = text.align_left)
+    table.cell(pan, 1, r, v, text_color = col, text_size = size.tiny, text_halign = text.align_left)
+if barstate.islast and inPanel
+    cT   = color.white
+    show = pos != 0 or pend
+    d    = pos != 0 ? pos : pDir
+    rNow = show ? pR : inStop * atr
+    lotN = f_lots(rNow)
+    lotA = f_down(lotN * tp1P)
+    f_row(0, "NY Open", not isM5 ? "use a 5-minute chart" : nSess < inLook ? "learning: " + str.tostring(nSess) + " of " + str.tostring(inLook) + " sessions" : closed ? "US market closed or short day" : not dayOk ? "no trades today" : endMin < 580 ? "window opens at 09:40, now " + f_clock(endMin) : endMin < lastE ? "window open until " + inLast : "window closed for today", not isM5 ? cDn : cT)
+    f_row(1, "Band", na(up) or not live ? "starts at 09:30 NY" : f_px(dn) + " to " + f_px(up) + (close > up ? " · above" : close < dn ? " · below" : " · inside"), cT)
+    f_row(2, "Move", "efficiency " + str.tostring(er, "0.00") + (er > inEr ? " ok" : " too low") + " · EMA " + (ema > ema[3] ? "up" : "down"), cT)
+    f_row(3, "Plan", pend ? (pDir == 1 ? "LONG" : "SHORT") + " now" : pos != 0 ? (pos == 1 ? "LONG " : "SHORT ") + f_px(pE) + " · " + f_r(pos * (close - pE) / pR) + (half ? " · first target done" : "") : nTr >= inMaxTr ? "done for today" : live and dayOk and endMin < lastE ? (armed ? "waiting for a close outside the band" : "waiting for a close back inside") : "no trade", show ? (d == 1 ? cUp : cDn) : cT)
+    f_row(4, "Size", lotN <= 0 ? "too small for 1 lot step" : str.tostring(lotN, "#.####") + " lots · risk " + str.tostring(lotN * rNow * inPtVal, "#,##0.##") + " · stop " + f_pt(rNow) + " pts", cT)
+    f_row(5, "Orders", tp1P > 0 ? str.tostring(lotA, "#.####") + " lots TP " + f_pt(tp1R * rNow) + " pts + " + str.tostring(lotN - lotA, "#.####") + " lots TP " + f_pt(tgtR * rNow) + " pts" : "all lots TP " + f_pt(tgtR * rNow) + " pts", cT)
+    f_row(6, "Today", str.tostring(nTr) + "/" + str.tostring(inMaxTr) + " trades · " + f_r(dayR), cT)
+    f_row(7, "Last", last, cT)
+    f_row(8, "Record", nWin + nLos == 0 ? "none yet" : str.tostring(nWin) + "W " + str.tostring(nLos) + "L (" + str.tostring(100.0 * nWin / (nWin + nLos), "0") + "% wins) · " + f_r(sumR) + " after costs", cT)
+    f_row(9, "Detail", str.tostring(nFul) + " full targets · longest losing run " + str.tostring(lossMax) + " · worst drop " + str.tostring(dropR, "0.0") + "R", cT)

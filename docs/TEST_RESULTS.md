@@ -1,5 +1,44 @@
 # Test results
 
+## Part 3: 22 years of prices (31 December 2026)
+
+**Data:** Nasdaq 100 one-minute prices from two public archives, January 2005 to November 2026. They agree with each other and with the first three-year data set (correlation of 5-minute moves 0.996 or higher).
+
+### NY Open Expansion (#7)
+
+| Take profit | Trades | Wins | Test: at once, 2 points | 1 minute late, 4 points | Worst drop | Losing run | Years up |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **5R target** (default) | 1,545 | 35% | +519R | +401R | 29R | 17 | 20 of 22 |
+| Challenge: 2R | 1,545 | 43% | +308R | +172R | 21R | 10 | 18 of 22 |
+| High win rate: 80% off at 0.4R | 1,545 | 75% | +124R | +19R | 14R | 5 | 15 of 22 |
+
+Costs are points at an index level of 22,000 and scale with price.
+
+![NY Open Expansion over 22 years](ny-open-test.png)
+
+| 5R target by period | 2005-07 | 2008-11 | 2012-15 | 2016-19 | 2020-23 | 2024-26 |
+|---|---:|---:|---:|---:|---:|---:|
+| Total | +28R | +95R | +51R | +96R | +139R | +109R |
+
+- The rule was published on 2020 to 2025 prices, so 2005 to 2015 are years it had never seen.
+- About 60 changes to the settings all stayed profitable.
+- An independent rebuild from the written rules got the same totals within 2R and found no look-ahead.
+- The script matched the research code on 189 of 189 trades over the last three years.
+- Late entries: 3 minutes +486R, 10 minutes +430R, with stop and target set as distances from the fill.
+
+**Limits:** the best 5% of trades made 74% of the 5R profit. The entry window to 10:30 was chosen with hindsight. At the worst price of the first minute, almost no profit was left. A chart with cash hours only cuts the edge in half. Plan for a drop of 40R to 50R.
+
+### The London hunt (#5) on the same data
+
+| Market entry, after costs | Trades | High win rate | Balanced | All or nothing |
+|---|---:|---:|---:|---:|
+| 2005 to 2018 | 745 | -50R | -48R | -33R |
+| 2019 to 2026 | 446 | +26R | +59R | +168R |
+
+Three separate searches then tried over 20,000 London variations on 2008 to May 2020. The best ones ran once on June 2020 to November 2026, and none was positive in both halves of that period.
+
+Everything below is the earlier work on three years of data, kept for the record.
+
 ## Part 1: the six scripts as they were
 
 Tested 24 December 2026. "Default" below means the settings of #5 before the 5R hunt was added.

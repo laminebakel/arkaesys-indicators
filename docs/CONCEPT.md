@@ -40,7 +40,19 @@ Shows a CISD after a sweep, marks one entry zone, and lists what backs it: sweep
 ### 5. Enigma 5R Playbook
 Six neutral fact layers and one plan, using the same CISD, entry and stop rules as #4. Position size is always rounded down.
 
+**Status: study tool.** The hunt below lost money from 2005 to 2018 and made money from 2019 to 2026, so it is not proven.
+
 **5R hunt (default):** London 01:30-04:30, Tuesday to Thursday, at most 2 trades a day. Price takes the Asia or previous-day high/low, then a candle closes back through the open of the run that made the extreme, with a move from the wick above 10% of the average daily range. Entry at that close, stop beyond the wick, target 5R. Three styles with the same entry and stop: high win rate (80% off at 0.4R, the rest runs to 5R), balanced (70% off at 0.6R) or all or nothing. The older FVG setup is still there under "Hunt setup". With the hunt off, the older management applies: 25% off at 2.5R with the stop moved to entry, then 5R.
 
 ### 6. ADR Fuel Gauge
 How much of the 5-day average range is used, how many points are left each way, and whether a 5R target still fits. Short holiday sessions are left out of the average.
+
+### 7. NY Open Expansion
+Follows the displacement after the New York open instead of fading a sweep.
+
+- **Band:** how far price normally is from the 09:30 open at this minute of the day, averaged over the last 14 full sessions. It starts from the higher (or lower) of today's open and the last 16:00 close.
+- **Signal:** a finished 5-minute candle closes outside the band and beyond the last 8 candles, the efficiency ratio over 20 candles is above 0.40, and EMA 16 points the same way. The efficiency ratio does most of the work.
+- **Window:** entries from 09:40 to 10:30 New York, Monday to Friday, at most two a day. US holidays and short days are skipped.
+- **Trade:** market entry, stop 2 x ATR 14 from the fill, out at 15:55 New York. Take profit at 5R (default), at 2R (for a best-day rule), or 80% off at 0.4R with the rest to 5R (many wins, thin edge).
+
+The idea comes from published work on intraday momentum (Zarattini, Aziz and Barbon) and a public strategy replicated in Darthh/NasdaqBacktests. The script and the tests here are our own code.

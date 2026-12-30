@@ -58,6 +58,17 @@ All or nothing by test year (December to November): +33R, +27R, +28R. The third 
 
 High win rate by test year: 63%, 77% and 72% wins, for -1R, +7R and +5R. At 3.5 points of cost only +3R is left. Longest losing streak: 5.
 
+### Entering by hand
+The script counts a trade when price touches the signal close. By hand, speed and order type matter. The first two rows use the stop, targets and lots from the alert and skip trades that already moved 0.4R.
+
+| How you enter | High win rate | Balanced | All or nothing |
+|---|---:|---:|---:|
+| Market order at once | 71% wins, +12R | 64% wins, +23R | 28% wins, +85R |
+| Market order 5 minutes late | 53% wins, +9R | 48% wins, +22R | 27% wins, +71R |
+| Limit order 5 minutes late | 65% wins, -3R | 57% wins, +4R | 26% wins, +57R |
+
+A late limit order misses the trades that run and catches the ones that fail.
+
 ### Why it is not proven
 - 783 variants were tried on the first two years, so some of the result is luck.
 - **The same rules lost money on US500 (-4R) and US30 (-24R).**

@@ -37,6 +37,16 @@ Costs are points at an index level of 22,000 and scale with price.
 | 2005 to 2018 | 745 | -50R | -48R | -33R |
 | 2019 to 2026 | 446 | +26R | +59R | +168R |
 
+On one-minute prices (735 trades before 2019, 446 since), with the levels from the alert:
+
+| Take profit | Before 2019: at once, 2 points | Before 2019: 1 minute late, 4 points | Since 2019: at once, 2 points | Since 2019: 1 minute late, 4 points |
+|---|---:|---:|---:|---:|
+| All or nothing: 5R | -48R | -80R | +162R (27% wins) | +142R (27%) |
+| Balanced: 70% off at 0.6R | -55R | -92R | +57R (66%) | +37R (51%) |
+| High win rate: 80% off at 0.4R | -55R | -91R | +29R (73%) | +10R (55%) |
+
+News days (since October 2019) did better than quiet days here, and closing before the 08:30 news made the result worse. Days, times, pips and risk levels are in the [London report](London_Report.pdf).
+
 Three separate searches then tried over 20,000 London variations on 2008 to May 2020. The best ones ran once on June 2020 to November 2026, and none was positive in both halves of that period.
 
 Everything below is the earlier work on three years of data, kept for the record.

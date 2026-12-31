@@ -17,7 +17,7 @@ Seven TradingView indicators (Pine Script v6) for trading Nasdaq 100 on the 5-mi
 | Session | Scripts | Document | Status |
 |---|---|---|---|
 | **New York AM** | #7, with #2 and #6 as optional helpers | [NY AM report](docs/NY_AM_Report.pdf): rules, statistics, pips, days, news, risk plan | Tested over 22 years, not yet traded live |
-| **London** | #1 to #6, #5 runs the strategy | [London strategy](docs/London_Strategy.pdf) | Not proven, demo only |
+| **London** | #1 to #6, #5 runs the strategy | [London report](docs/London_Report.pdf): the same for London | Not proven, demo only |
 
 - [The concept](docs/CONCEPT.md): the idea and rules behind each script
 - [Test results](docs/TEST_RESULTS.md): 22 years for #7 and the London hunt, three years for the rest
@@ -28,7 +28,7 @@ Seven TradingView indicators (Pine Script v6) for trading Nasdaq 100 on the 5-mi
 - **The scripts run**, checked offline with a Pine engine on simulated candles, and #2 to #5 on real ones. TradingView's own compiler is the final check.
 - **One tested strategy.** #7 follows the first clean move after the New York open. On 22 years of Nasdaq prices (1,545 trades), the 5R style made +519R after costs, with 35% wins and 20 of 22 years up. With slower entries and double costs it still made +401R. An independent rebuild got the same result. See the [NY AM report](docs/NY_AM_Report.pdf) and [test results](docs/TEST_RESULTS.md).
 - **No trade on CPI, PPI and retail sales mornings.** Since October 2019, #7 made nothing on those 59 trades and +259R on the other 446 (5R style). The rule was chosen after seeing the numbers, so it is a caution. #7 does not know these dates.
-- **The London hunt in #5 is not proven.** It lost money from 2005 to 2018 and made money from 2019 to 2026.
+- **The London hunt in #5 is not proven.** It lost money from 2005 to 2018 and made money from 2019 to 2026. With real-life costs, the 73% win rate of its high win rate style drops to 55%. See the [London report](docs/London_Report.pdf).
 
 ## How to use
 

@@ -14,8 +14,9 @@ The scripts behind [Part 3 of the test results](../docs/TEST_RESULTS.md). They e
 | `ny.py`, `delay.py`, `live.py` | Targets, late entries and costs on one-minute prices |
 | `neigh.py` | About 60 changes to the settings |
 | `news.py`, `prop.py` | News days, prop challenge simulation |
-| `report.py`, `news2.py`, `pipday.py`, `chk3.py` | Every number in the two PDFs: days, times, pips, news, risk levels, half risk after a 10R drop |
-| `mk_docs.py`, `mkpdf.py` | Build the two PDFs |
+| `report.py`, `news2.py`, `pipday.py`, `chk3.py` | Every number in the NY AM report: days, times, pips, news, risk levels, half risk after a 10R drop |
+| `ldn.py`, `ldn_stats.py`, `ldn2.py`, `ldn3.py` | The London hunt on one-minute prices: real-life costs, news, risk levels, London next to New York |
+| `mk_docs.py`, `mk_london.py`, `mkpdf.py` | Build the two PDFs |
 | `independent_audit.py` | The second program, written from the rules alone |
 | `core.py`, `lib.py`, `eng.py` | The London hunt |
 | `lab.py`, `london_candidates_*.py`, `exam.py` | London search on 2008 to 2020, and the one-time test on 2020 to 2026 |

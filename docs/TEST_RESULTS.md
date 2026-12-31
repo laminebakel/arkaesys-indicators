@@ -6,6 +6,8 @@
 
 ### NY Open Expansion (#7)
 
+Days, entry times, pips, news days and risk levels are in the [NY AM report](NY_AM_Report.pdf).
+
 | Take profit | Trades | Wins | Test: at once, 2 points | 1 minute late, 4 points | Worst drop | Losing run | Years up |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | **5R target** (default) | 1,545 | 35% | +519R | +401R | 29R | 17 | 20 of 22 |

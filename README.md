@@ -39,3 +39,7 @@ Seven TradingView indicators (Pine Script v6) for trading Nasdaq 100 on the 5-mi
 For the New York open strategy, #7 is enough on its own. For everything else, keep #2 and #4 visible. Open the others when needed. Turn off "Show info box" in #1 and #2, because both sit in the top left.
 
 Before using lot sizes from #5 or #7, set "Value of 1 point for 1 lot" from your broker's contract details.
+
+## License
+
+Source code: [Mozilla Public License 2.0](LICENSE). See [COPYRIGHT](COPYRIGHT). Not financial advice.
